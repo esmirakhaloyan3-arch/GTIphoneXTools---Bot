@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-const { wavFromPcm, pcm24MonoTo48Stereo, transcribePcm, networkingStateLabel, redactVoiceDebug } = require("./interview-voice");
+const { wavFromPcm, pcm24MonoTo48Stereo, transcribePcm, networkingStateLabel, redactVoiceDebug, runVoiceAttempt } = require("./interview-voice");
 const input = Buffer.alloc(4);
 input.writeInt16LE(1200, 0); input.writeInt16LE(-2400, 2);
 const output = pcm24MonoTo48Stereo(input);
@@ -45,7 +45,37 @@ async function testRussianTranscriptionRequest() {
   }
 }
 
-testRussianTranscriptionRequest().then(() => {
+async function testVoiceAttemptFailureLogging() {
+  const logs = [];
+  const expected = new Error("simulated Discord voice handshake failure");
+  const result = await runVoiceAttempt(
+    2,
+    async eventLog => {
+      eventLog("joining interview channel");
+      throw expected;
+    },
+    async (error, eventLog) => {
+      eventLog("connection attempt failed: " + error.message);
+      return error;
+    },
+    message => logs.push(message)
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.value, expected, "the original connection failure must be preserved");
+  assert.equal(logs.length, 2, "the same initialized logger must work in the operation and its failure handler");
+  assert.match(logs[1], /simulated Discord voice handshake failure/);
+  assert.doesNotMatch(logs.join("\n"), /eventLog is not defined/);
+
+  const loggerFailure = await runVoiceAttempt(
+    1,
+    async eventLog => { eventLog("log sink failure must not break voice"); return "connected"; },
+    async error => { throw error; },
+    () => { throw new Error("logger unavailable"); }
+  );
+  assert.deepEqual(loggerFailure, { ok: true, value: "connected" }, "a diagnostic sink failure must not fail voice setup");
+}
+
+Promise.all([testRussianTranscriptionRequest(), testVoiceAttemptFailureLogging()]).then(() => {
   console.log("Auto Interview audio-format and Russian transcription tests passed.");
 }).catch(error => {
   console.error(error);

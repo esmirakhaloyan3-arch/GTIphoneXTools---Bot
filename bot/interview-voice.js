@@ -32,6 +32,23 @@ function voiceError(message, code, retryable = false) {
   return error;
 }
 
+async function runVoiceAttempt(attempt, operation, onFailure, writeLog = console.info) {
+  const startedAt = Date.now();
+  const eventLog = (event, details = "") => {
+    const message = "[Auto Interview voice] attempt=" + attempt + " t+" + (Date.now() - startedAt) + "ms " + event + (details ? " " + details : "");
+    try {
+      writeLog(message);
+    } catch (error) {
+      try { console.error("[Auto Interview voice] Diagnostic logger failed:", error?.message || error); } catch {}
+    }
+  };
+  try {
+    return { ok: true, value: await operation(eventLog) };
+  } catch (error) {
+    return { ok: false, value: await onFailure(error, eventLog) };
+  }
+}
+
 function wavFromPcm(pcm, sampleRate = 48000, channels = 2) {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0); header.writeUInt32LE(36 + pcm.length, 4);
@@ -228,11 +245,9 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
     let lastError = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       if (connection) await disconnect();
-      try {
-        const attemptStartedAt = Date.now();
+      const result = await runVoiceAttempt(attempt, async eventLog => {
         let observedNetworking = null;
         let voiceEventSequence = 0;
-        const eventLog = (event, details = "") => console.info("[Auto Interview voice] attempt=" + attempt + " t+" + (Date.now() - attemptStartedAt) + "ms " + event + (details ? " " + details : ""));
         const existing = getVoiceConnection(channel.guild.id);
         if (existing && existing.state.status !== VoiceConnectionStatus.Destroyed) {
           eventLog("pre-existing voice connection detected; status=" + existing.state.status + "; channelMatch=" + (existing.joinConfig.channelId === channel.id) + ".");
@@ -307,7 +322,7 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
         await ensureTtsConnection();
         eventLog("voice connection ready on attempt " + attempt + ".");
         return connection;
-      } catch (error) {
+      }, async (error, eventLog) => {
         const current = connection?.state;
         const network = current?.networking?.state;
         const networkDetails = networkingStateLabel(network);
@@ -318,8 +333,10 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
         );
         eventLog(lastError.message);
         await disconnect();
-        if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
-      }
+        return null;
+      });
+      if (result.ok) return result.value;
+      if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
     }
     throw new Error("Не удалось подключить бота к голосовому каналу после 3 попыток. Проверьте голосовое соединение Discord и права бота. Последняя ошибка: " + String(lastError?.message || "unknown error").slice(0, 700));
   }
@@ -445,4 +462,4 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
   return { connect, speak, capturePcm, answer, disconnect, cancelCapture: () => cancelActiveCapture?.(), get connected() { return Boolean(connection && connection.state.status === VoiceConnectionStatus.Ready); } };
 }
 
-module.exports = { wavFromPcm, pcm24MonoTo48Stereo, transcribePcm, createVoiceService, networkingStateLabel, redactVoiceDebug };
+module.exports = { wavFromPcm, pcm24MonoTo48Stereo, transcribePcm, createVoiceService, networkingStateLabel, redactVoiceDebug, runVoiceAttempt };

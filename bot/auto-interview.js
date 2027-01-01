@@ -37,7 +37,9 @@ async function notifyOwner(content) {
 
 async function logSystem(message) {
   const text = "[Auto Interview] " + String(message || "").slice(0, 1800);
-  console.info(text);
+  try { console.info(text); } catch (error) {
+    try { console.error("Auto Interview console logging failed:", error?.message || error); } catch {}
+  }
   try {
     if (!state.settings.systemLogTextChannelId || !clientRef?.channels) throw new Error("Системный текстовый канал не настроен.");
     const channel = await clientRef.channels.fetch(state.settings.systemLogTextChannelId);
