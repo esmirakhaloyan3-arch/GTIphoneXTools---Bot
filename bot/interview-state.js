@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   interviewVoiceChannelId: null,
   resultVoiceChannelId: null,
   resultsTextChannelId: null,
+  notificationsTextChannelId: null,
   candidateRoleId: null,
   assistantRoleId: null,
   mediaRoleId: null,
@@ -16,14 +17,14 @@ const DEFAULT_SETTINGS = Object.freeze({
 });
 
 function createInitialState() {
-  return { version: 1, settings: { ...DEFAULT_SETTINGS }, candidates: {}, cycle: { status: "idle", startedAt: null, finishedAt: null, nextAt: null, currentCandidateId: null, stopReason: null }, results: {} };
+  return { version: 1, settings: { ...DEFAULT_SETTINGS }, candidates: {}, manualRequests: {}, announcedApplications: {}, cycle: { status: "idle", startedAt: null, finishedAt: null, nextAt: null, currentCandidateId: null, stopReason: null }, results: {} };
 }
 
 function readState(file) {
   try {
     const value = JSON.parse(fs.readFileSync(file, "utf8"));
     if (!value || typeof value !== "object") return createInitialState();
-    return { ...createInitialState(), ...value, settings: { ...DEFAULT_SETTINGS, ...(value.settings || {}) }, candidates: value.candidates || {}, cycle: { ...createInitialState().cycle, ...(value.cycle || {}) }, results: value.results || {} };
+    return { ...createInitialState(), ...value, settings: { ...DEFAULT_SETTINGS, ...(value.settings || {}) }, candidates: value.candidates || {}, manualRequests: value.manualRequests || {}, announcedApplications: value.announcedApplications || {}, cycle: { ...createInitialState().cycle, ...(value.cycle || {}) }, results: value.results || {} };
   } catch { return createInitialState(); }
 }
 
@@ -40,7 +41,7 @@ function roleForKind(settings, kind) {
   return kind === "assistant" ? settings.assistantRoleId : settings.mediaRoleId;
 }
 function hasRequiredSettings(s) {
-  return Boolean(s.waitingVoiceChannelId && s.interviewVoiceChannelId && s.resultVoiceChannelId && s.resultsTextChannelId && s.candidateRoleId && s.assistantRoleId && s.mediaRoleId);
+  return Boolean(s.waitingVoiceChannelId && s.interviewVoiceChannelId && s.resultVoiceChannelId && s.resultsTextChannelId && s.notificationsTextChannelId && s.candidateRoleId && s.assistantRoleId && s.mediaRoleId);
 }
 
 function enqueueCandidate(state, { userId, guildId, kind, applicationId, now = Date.now() }) {
@@ -54,13 +55,13 @@ function enqueueCandidate(state, { userId, guildId, kind, applicationId, now = D
   return { added: true, candidate };
 }
 
-function beginCycle(state, now = Date.now()) {
+function beginCycle(state, now = Date.now(), options = {}) {
   if (!state.settings.enabled) return { started: false, reason: "disabled" };
   if (!hasRequiredSettings(state.settings)) return { started: false, reason: "configuration-incomplete" };
   if (state.cycle.status === "running") return { started: false, reason: "already-running" };
-  if (state.cycle.nextAt && now < Date.parse(state.cycle.nextAt)) return { started: false, reason: "not-due" };
-  const queued = Object.values(state.candidates).filter(x => x.status === "queued" || x.status === "absent");
-  if (!queued.length) return { started: false, reason: "empty" };
+  if (!options.force && state.cycle.nextAt && now < Date.parse(state.cycle.nextAt)) return { started: false, reason: "not-due" };
+  const queued = Object.values(state.candidates).filter(x => (x.status === "queued" || x.status === "absent") && (!options.candidateUserId || x.userId === options.candidateUserId));
+  if (!queued.length) return { started: false, reason: options.candidateUserId ? "candidate-not-queued" : "empty" };
   state.cycle = { status: "running", startedAt: new Date(now).toISOString(), finishedAt: null, nextAt: null, currentCandidateId: null, stopReason: null };
   return { started: true, candidateIds: queued.map(x => x.userId) };
 }
