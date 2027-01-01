@@ -52,7 +52,7 @@ function panel() {
 
 function updatePayload(payload) { const copy = { ...payload }; delete copy.ephemeral; return copy; }
 
-function channelPanel() {
+function channelPanel(page = 0) {
   const defs = [
     ["waitingVoiceChannelId", "Канал ожидания собеседования", [ChannelType.GuildVoice]],
     ["interviewVoiceChannelId", "Канал обзвона", [ChannelType.GuildVoice]],
@@ -60,10 +60,12 @@ function channelPanel() {
     ["resultsTextChannelId", "Текстовый канал результатов", [ChannelType.GuildText, ChannelType.GuildAnnouncement]],
     ["notificationsTextChannelId", "Канал уведомлений и тегов обзвона", [ChannelType.GuildText, ChannelType.GuildAnnouncement]]
   ];
-  // Discord channel-select menus use the full component-row width (5).
-  // Never place two select menus in one ActionRow: Discord rejects that payload
-  // with COMPONENT_LAYOUT_WIDTH_EXCEEDED (HTTP 400 / code 50035).
-  const rows = defs.map(([key, placeholder, types]) =>
+  const currentPage = page === 1 ? 1 : 0;
+  const visible = currentPage === 0 ? defs.slice(0, 3) : defs.slice(3);
+  // Discord allows at most five ActionRows per message. Channel selects each
+  // occupy a full row, so show the three voice channels and two text channels
+  // on separate pages instead of adding a sixth row for navigation.
+  const rows = visible.map(([key, placeholder, types]) =>
     new ActionRowBuilder().addComponents(
       new ChannelSelectMenuBuilder()
         .setCustomId("interview:channel:" + key)
@@ -73,8 +75,23 @@ function channelPanel() {
         .setMaxValues(1)
     )
   );
-  rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("interview:back").setLabel("Назад").setStyle(ButtonStyle.Secondary)));
-  return { content: "Выберите голосовые каналы, канал отчётов и отдельный текстовый канал для уведомлений и упоминаний кандидатов. Настройки сохраняются автоматически.", components: rows, ephemeral: true };
+  const navigation = new ActionRowBuilder();
+  if (currentPage === 0) {
+    navigation.addComponents(
+      new ButtonBuilder().setCustomId("interview:channels:next").setLabel("Далее →").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("interview:back").setLabel("В меню Auto Interview").setStyle(ButtonStyle.Secondary)
+    );
+  } else {
+    navigation.addComponents(
+      new ButtonBuilder().setCustomId("interview:channels:prev").setLabel("← Голосовые каналы").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("interview:back").setLabel("В меню Auto Interview").setStyle(ButtonStyle.Secondary)
+    );
+  }
+  rows.push(navigation);
+  const description = currentPage === 0
+    ? "Страница 1/2 — выберите три голосовых канала. Затем нажмите «Далее» для текстовых каналов."
+    : "Страница 2/2 — выберите канал отчётов и отдельный текстовый канал для уведомлений и упоминаний кандидатов.";
+  return { content: description + " Настройки сохраняются автоматически.", components: rows, ephemeral: true };
 }
 
 function rolePanel() {
@@ -534,6 +551,8 @@ async function handle(interaction) {
   }
   if (id === "interview:channels") { await interaction.reply(channelPanel()); return true; }
   if (id === "interview:roles") { await interaction.reply(rolePanel()); return true; }
+  if (id === "interview:channels:next") { await interaction.update(updatePayload(channelPanel(1))); return true; }
+  if (id === "interview:channels:prev") { await interaction.update(updatePayload(channelPanel(0))); return true; }
   if (id === "interview:back") { await interaction.update(updatePayload(panel())); return true; }
   if (id === "interview:resume") {
     if (state.cycle.status !== "failed") { await interaction.reply({ content: "Нет остановленного цикла.", ephemeral: true }); return true; }
@@ -545,7 +564,7 @@ async function handle(interaction) {
     if (!["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId"].includes(key)) { await interaction.reply({ content: "Неизвестный параметр канала.", ephemeral: true }); return true; }
     const channel = await interaction.guild.channels.fetch(interaction.values[0]).catch(() => null);
     if (!channel || (["resultsTextChannelId", "notificationsTextChannelId"].includes(key) ? !channel.isTextBased() : !channel.isVoiceBased())) { await interaction.reply({ content: "Выбран канал неподходящего типа.", ephemeral: true }); return true; }
-    state.settings[key] = channel.id; save(); await interaction.update(updatePayload(channelPanel())); return true;
+    state.settings[key] = channel.id; save(); await interaction.update(updatePayload(channelPanel(["resultsTextChannelId", "notificationsTextChannelId"].includes(key) ? 1 : 0))); return true;
   }
   if (interaction.isRoleSelectMenu() && id.startsWith("interview:role:")) {
     const key = id.split(":")[2];
@@ -633,4 +652,4 @@ function start(client, options = {}) {
   discoverExistingSettings().then(() => tick()).catch(error => console.error("Auto Interview settings discovery:", error));
 }
 
-module.exports = { handle, handleMessage, panel, start, tick, getState: () => state };
+module.exports = { handle, handleMessage, panel, channelPanel, start, tick, getState: () => state };

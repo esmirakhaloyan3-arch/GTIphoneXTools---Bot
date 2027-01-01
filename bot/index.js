@@ -78,7 +78,6 @@ const commands = [
   new SlashCommandBuilder().setName("help").setDescription("Show all bot commands and how to use them").toJSON(),
   new SlashCommandBuilder().setName("menu").setDescription("Open the bot management menu").toJSON(),
   new SlashCommandBuilder().setName("update").setDescription("Build and track the latest app release").addBooleanOption(option => option.setName("force").setDescription("Build even if no app changes were detected").setRequired(false)).toJSON(),
-  new SlashCommandBuilder().setName("test-announcement").setDescription("Preview an update announcement").addIntegerOption(option => option.setName("variant").setDescription("Announcement style, from 1 to 6").setMinValue(1).setMaxValue(6).setRequired(true)).toJSON(),
   new SlashCommandBuilder().setName("news").setDescription("Создать официальную новость XenoCore | HQ").addStringOption(option => option.setName("title").setDescription("Заголовок новости").setMaxLength(100).setRequired(true)).addStringOption(option => option.setName("text").setDescription("Что обновлено и что важно знать пользователям").setMaxLength(3500).setRequired(true)).addChannelOption(option => option.setName("channel").setDescription("Канал публикации (необязательно)").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(false)).toJSON(),
   ...rolePanel.commands,
   ...applications.commands
