@@ -391,6 +391,14 @@ async function interviewCandidate(candidate, channels, voice) {
   if (!stateApi.claimCandidate(state, candidate.userId)) return { skipped: true };
   save();
   await member.voice.setChannel(channels.interview.id, "XenoCore Auto Interview");
+  try {
+    // Move the candidate first. A stalled bot voice handshake must never
+    // prevent the candidate from being invited into the interview channel.
+    await voice.connect(channels.interview);
+  } catch (error) {
+    await member.voice.setChannel(channels.waiting.id, "Auto Interview voice connection failed; returning candidate to waiting").catch(() => {});
+    throw error;
+  }
   if (!candidate.consent) {
     const sent = await sendConsentPrompt(candidate);
     await voice.speak("Здравствуйте! Это автоматическое собеседование XenoCore. Я голосовой ИИ, а не человек. Проверьте личные сообщения и подтвердите или отклоните согласие. Собеседование начнётся только после вашего согласия.");
@@ -438,7 +446,8 @@ async function runCycle(guild, channels, options = {}) {
       return;
     }
     save();
-    await voice.connect(channels.interview);
+    // Voice connection is established per candidate, only after the candidate
+    // has been moved into the interview channel (see interviewCandidate).
     const absent = [];
     for (const userId of started.candidateIds) {
       if (!state.settings.enabled) break;
