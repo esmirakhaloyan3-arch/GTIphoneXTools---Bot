@@ -180,8 +180,7 @@ async function syncCandidates() {
     const row = rows[0];
     const current = state.candidates[userId];
     if (current?.status === "needs_review" && current.applicationId === row.applicationId) current.status = "queued";
-    const queued = stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
-    if (queued.added) state.announcedApplications[row.applicationId] = null;
+    stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
   }
   state.ambiguousApplications = ambiguous;
   save();
