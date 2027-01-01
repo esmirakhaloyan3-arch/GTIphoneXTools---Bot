@@ -18,6 +18,22 @@ const decisionLocks = new Set();
 const save = () => stateApi.writeState(STATE_FILE, state);
 const isOwner = id => id === OWNER_ID;
 
+// Owner alerts must never break the scheduler or hide the original interview error.
+async function notifyOwner(content) {
+  try {
+    if (!clientRef?.users) throw new Error("Discord client is not ready.");
+    const owner = await clientRef.users.fetch(OWNER_ID);
+    await owner.send({
+      content: String(content || "Auto Interview notification.").slice(0, 1900),
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("dm:delete:" + OWNER_ID).setLabel("🗑️").setStyle(ButtonStyle.Danger)
+      )]
+    });
+  } catch (error) {
+    console.error("Auto Interview owner notification failed:", error?.message || error);
+  }
+}
+
 function panel() {
   const s = state.settings;
   const lines = [

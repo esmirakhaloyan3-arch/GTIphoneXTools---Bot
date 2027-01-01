@@ -153,8 +153,21 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
     if (!apiKey) throw new Error("OPENAI_API_KEY is missing.");
     if (!channel || !channel.guild || channel.type !== 2) throw new Error("Interview voice channel is unavailable.");
     if (connection) await disconnect();
-    connection = joinVoiceChannel({ channelId: channel.id, guildId: channel.guild.id, adapterCreator: channel.guild.voiceAdapterCreator, selfDeaf: false, selfMute: false });
-    await entersState(connection, VoiceConnectionStatus.Ready, 20000);
+    connection = joinVoiceChannel({ channelId: channel.id, guildId: channel.guild.id, adapterCreator: channel.guild.voiceAdapterCreator, selfDeaf: false, selfMute: false, debug: true });
+    connection.on("stateChange", (oldState, newState) => {
+      const networkState = newState.networking?.state || "unavailable";
+      console.info("[Auto Interview voice] " + oldState.status + " -> " + newState.status + "; networking=" + networkState);
+    });
+    connection.on("error", error => {
+      console.error("[Auto Interview voice] connection error:", error?.message || error);
+    });
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, 20000);
+    } catch (error) {
+      const current = connection?.state;
+      const networkState = current?.networking?.state || "unavailable";
+      throw new Error("Discord voice handshake did not reach Ready within 20 seconds (connection=" + (current?.status || "unavailable") + ", networking=" + networkState + "): " + String(error?.message || error));
+    }
     player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
     connection.subscribe(player);
     receiver = connection.receiver;
