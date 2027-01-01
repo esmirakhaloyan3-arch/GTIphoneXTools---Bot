@@ -152,27 +152,50 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
   async function connect(channel) {
     if (!apiKey) throw new Error("OPENAI_API_KEY is missing.");
     if (!channel || !channel.guild || channel.type !== 2) throw new Error("Interview voice channel is unavailable.");
-    if (connection) await disconnect();
-    connection = joinVoiceChannel({ channelId: channel.id, guildId: channel.guild.id, adapterCreator: channel.guild.voiceAdapterCreator, selfDeaf: false, selfMute: false, debug: true });
-    connection.on("stateChange", (oldState, newState) => {
-      const networkState = newState.networking?.state || "unavailable";
-      console.info("[Auto Interview voice] " + oldState.status + " -> " + newState.status + "; networking=" + networkState);
-    });
-    connection.on("error", error => {
-      console.error("[Auto Interview voice] connection error:", error?.message || error);
-    });
-    try {
-      await entersState(connection, VoiceConnectionStatus.Ready, 20000);
-    } catch (error) {
-      const current = connection?.state;
-      const networkState = current?.networking?.state || "unavailable";
-      throw new Error("Discord voice handshake did not reach Ready within 20 seconds (connection=" + (current?.status || "unavailable") + ", networking=" + networkState + "): " + String(error?.message || error));
+    if (connection?.state?.status === VoiceConnectionStatus.Ready && player && receiver) return connection;
+
+    let lastError = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (connection) await disconnect();
+      try {
+        connection = joinVoiceChannel({
+          channelId: channel.id,
+          guildId: channel.guild.id,
+          adapterCreator: channel.guild.voiceAdapterCreator,
+          selfDeaf: false,
+          selfMute: false,
+          debug: true
+        });
+        connection.on("stateChange", (oldState, newState) => {
+          const network = newState.networking?.state;
+          console.info("[Auto Interview voice] " + oldState.status + " -> " + newState.status + "; networking=" + (typeof network === "string" ? network : JSON.stringify(network || null)));
+        });
+        connection.on("error", error => {
+          console.error("[Auto Interview voice] connection error:", error?.stack || error?.message || error);
+        });
+
+        await entersState(connection, VoiceConnectionStatus.Ready, 15000);
+        player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
+        connection.subscribe(player);
+        receiver = connection.receiver;
+        await ensureTtsConnection();
+        console.info("[Auto Interview voice] connected successfully on attempt " + attempt + ".");
+        return connection;
+      } catch (error) {
+        const current = connection?.state;
+        const network = current?.networking?.state;
+        const networkDetails = typeof network === "string" ? network : JSON.stringify(network || null);
+        lastError = new Error(
+          "Discord voice connection attempt " + attempt + "/3 failed (connection=" +
+          (current?.status || "unavailable") + ", networking=" + networkDetails + "): " +
+          String(error?.message || error)
+        );
+        console.error("[Auto Interview voice] " + lastError.message);
+        await disconnect();
+        if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
+      }
     }
-    player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-    connection.subscribe(player);
-    receiver = connection.receiver;
-    await ensureTtsConnection();
-    return connection;
+    throw new Error("Не удалось подключить бота к голосовому каналу после 3 попыток. Проверьте голосовое соединение Discord и права бота. Последняя ошибка: " + String(lastError?.message || "unknown error").slice(0, 700));
   }
 
   async function speak(text) {
