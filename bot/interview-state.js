@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   resultVoiceChannelId: null,
   resultsTextChannelId: null,
   notificationsTextChannelId: null,
+  systemLogTextChannelId: null,
   candidateRoleId: null,
   assistantRoleId: null,
   mediaRoleId: null,
@@ -17,14 +18,14 @@ const DEFAULT_SETTINGS = Object.freeze({
 });
 
 function createInitialState() {
-  return { version: 1, settings: { ...DEFAULT_SETTINGS }, candidates: {}, manualRequests: {}, announcedApplications: {}, cycle: { status: "idle", startedAt: null, finishedAt: null, nextAt: null, currentCandidateId: null, stopReason: null }, results: {} };
+  return { version: 1, settings: { ...DEFAULT_SETTINGS }, candidates: {}, manualRequests: {}, announcedApplications: {}, notificationWarnings: {}, cycle: { status: "idle", startedAt: null, finishedAt: null, nextAt: null, currentCandidateId: null, stopReason: null }, results: {} };
 }
 
 function readState(file) {
   try {
     const value = JSON.parse(fs.readFileSync(file, "utf8"));
     if (!value || typeof value !== "object") return createInitialState();
-    return { ...createInitialState(), ...value, settings: { ...DEFAULT_SETTINGS, ...(value.settings || {}) }, candidates: value.candidates || {}, manualRequests: value.manualRequests || {}, announcedApplications: value.announcedApplications || {}, cycle: { ...createInitialState().cycle, ...(value.cycle || {}) }, results: value.results || {} };
+    return { ...createInitialState(), ...value, settings: { ...DEFAULT_SETTINGS, ...(value.settings || {}) }, candidates: value.candidates || {}, manualRequests: value.manualRequests || {}, announcedApplications: value.announcedApplications || {}, notificationWarnings: value.notificationWarnings || {}, cycle: { ...createInitialState().cycle, ...(value.cycle || {}) }, results: value.results || {} };
   } catch { return createInitialState(); }
 }
 
@@ -41,7 +42,7 @@ function roleForKind(settings, kind) {
   return kind === "assistant" ? settings.assistantRoleId : settings.mediaRoleId;
 }
 function hasRequiredSettings(s) {
-  return Boolean(s.waitingVoiceChannelId && s.interviewVoiceChannelId && s.resultVoiceChannelId && s.resultsTextChannelId && s.notificationsTextChannelId && s.candidateRoleId && s.assistantRoleId && s.mediaRoleId);
+  return Boolean(s.waitingVoiceChannelId && s.interviewVoiceChannelId && s.resultVoiceChannelId && s.resultsTextChannelId && s.notificationsTextChannelId && s.systemLogTextChannelId && s.candidateRoleId && s.assistantRoleId && s.mediaRoleId);
 }
 
 function enqueueCandidate(state, { userId, guildId, kind, applicationId, now = Date.now() }) {
@@ -78,9 +79,10 @@ function claimCandidate(state, userId, now = Date.now()) {
 
 function markAbsent(state, userId, now = Date.now()) {
   const c = state.candidates[userId];
-  if (!c || c.status !== "queued") return false;
+  if (!c || !["queued", "interviewing"].includes(c.status)) return false;
   c.status = "absent";
   c.lastAbsentAt = new Date(now).toISOString();
+  if (state.cycle.currentCandidateId === userId) state.cycle.currentCandidateId = null;
   return true;
 }
 
@@ -108,7 +110,8 @@ function finishCycle(state, now = Date.now()) {
   if (state.cycle.status !== "running") return false;
   state.cycle.status = "idle";
   state.cycle.finishedAt = new Date(now).toISOString();
-  state.cycle.nextAt = new Date(now + 2 * 3600000).toISOString();
+  const hasQueuedCandidates = Object.values(state.candidates).some(candidate => candidate.status === "queued");
+  state.cycle.nextAt = new Date(hasQueuedCandidates ? now : now + 2 * 3600000).toISOString();
   state.cycle.currentCandidateId = null;
   return true;
 }
@@ -134,7 +137,7 @@ function decideResult(state, resultId, decision, reviewerId, now = Date.now()) {
   else if (decision === "rejected") c.status = "rejected";
   else {
     c.status = "queued"; c.resultId = null; c.queuedAt = new Date(now).toISOString();
-    c.answers = {}; c.questionIndex = 0; c.consent = false; c.consentDeclined = false; c.consentChoice = null; c.consentText = null;
+    c.answers = {}; c.questionIndex = 0; c.completionSpokenAt = null; c.consent = false; c.consentDeclined = false; c.consentChoice = null; c.consentText = null;
     c.attendConfirmedAt = null; c.attendPromptExpiresAt = null; c.attempts = (c.attempts || 0) + 1;
   }
   return { ok: true, result, candidate: c, roleId: decision === "approved" ? roleForKind(state.settings, c.kind) : null };

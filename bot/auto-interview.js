@@ -6,6 +6,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, 
 const stateApi = require("./interview-state");
 const questions = require("./interview-questions");
 const { createVoiceService } = require("./interview-voice");
+const { captureAnswerWithRetries } = require("./interview-dialogue");
 const recruitment = require("./recruitment");
 
 const OWNER_ID = process.env.BOT_OWNER_ID || "1424314972795830282";
@@ -13,7 +14,7 @@ const DATA_DIR = process.env.BOT_DATA_DIR || path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "auto-interview.json");
 const TICK_MS = 15_000;
 const COOLDOWN_MS = 3 * 86400000;
-let state = stateApi.readState(STATE_FILE), clientRef = null, callbacks = {}, timer = null, cycleRunning = false;
+let state = stateApi.readState(STATE_FILE), clientRef = null, callbacks = {}, timer = null, cycleRunning = false, activeVoiceService = null, voiceStateListener = null;
 const decisionLocks = new Set();
 const save = () => stateApi.writeState(STATE_FILE, state);
 const isOwner = id => id === OWNER_ID;
@@ -34,6 +35,19 @@ async function notifyOwner(content) {
   }
 }
 
+async function logSystem(message) {
+  const text = "[Auto Interview] " + String(message || "").slice(0, 1800);
+  console.info(text);
+  try {
+    if (!state.settings.systemLogTextChannelId || !clientRef?.channels) throw new Error("Системный текстовый канал не настроен.");
+    const channel = await clientRef.channels.fetch(state.settings.systemLogTextChannelId);
+    if (!channel?.isTextBased()) throw new Error("Системный журнал недоступен или выбран канал неподходящего типа.");
+    await channel.send({ content: text, allowedMentions: { parse: [] } });
+  } catch (error) {
+    console.error("Auto Interview system log delivery failed:", error.message || error);
+  }
+}
+
 function panel() {
   const s = state.settings;
   const lines = [
@@ -43,6 +57,7 @@ function panel() {
     "**Ожидание результата:** " + (s.resultVoiceChannelId ? "<#" + s.resultVoiceChannelId + ">" : "не настроено"),
     "**Отчёты:** " + (s.resultsTextChannelId ? "<#" + s.resultsTextChannelId + ">" : "не настроено"),
     "**Уведомления об обзвоне:** " + (s.notificationsTextChannelId ? "<#" + s.notificationsTextChannelId + ">" : "не настроено"),
+    "**Журнал системы:** " + (s.systemLogTextChannelId ? "<#" + s.systemLogTextChannelId + ">" : "не настроено"),
     "**Роль кандидата:** " + (s.candidateRoleId ? "<@&" + s.candidateRoleId + ">" : "не настроена"),
     "**Assistant:** " + (s.assistantRoleId ? "<@&" + s.assistantRoleId + ">" : "не настроена"),
     "**Media:** " + (s.mediaRoleId ? "<@&" + s.mediaRoleId + ">" : "не настроена"),
@@ -74,13 +89,13 @@ function channelPanel(page = 0) {
     ["interviewVoiceChannelId", "Канал обзвона", [ChannelType.GuildVoice]],
     ["resultVoiceChannelId", "Канал ожидания результата", [ChannelType.GuildVoice]],
     ["resultsTextChannelId", "Текстовый канал результатов", [ChannelType.GuildText, ChannelType.GuildAnnouncement]],
-    ["notificationsTextChannelId", "Канал уведомлений и тегов обзвона", [ChannelType.GuildText, ChannelType.GuildAnnouncement]]
+    ["notificationsTextChannelId", "Канал уведомлений и тегов обзвона", [ChannelType.GuildText, ChannelType.GuildAnnouncement]],
+    ["systemLogTextChannelId", "Текстовый журнал работы системы", [ChannelType.GuildText, ChannelType.GuildAnnouncement]]
   ];
-  const currentPage = page === 1 ? 1 : 0;
-  const visible = currentPage === 0 ? defs.slice(0, 3) : defs.slice(3);
+  const currentPage = Math.max(0, Math.min(2, Number(page) || 0));
+  const visible = currentPage === 0 ? defs.slice(0, 3) : currentPage === 1 ? defs.slice(3, 5) : defs.slice(5);
   // Discord allows at most five ActionRows per message. Channel selects each
-  // occupy a full row, so show the three voice channels and two text channels
-  // on separate pages instead of adding a sixth row for navigation.
+  // occupy a full row, so split channel selection across three pages.
   const rows = visible.map(([key, placeholder, types]) =>
     new ActionRowBuilder().addComponents(
       new ChannelSelectMenuBuilder()
@@ -94,19 +109,27 @@ function channelPanel(page = 0) {
   const navigation = new ActionRowBuilder();
   if (currentPage === 0) {
     navigation.addComponents(
-      new ButtonBuilder().setCustomId("interview:channels:next").setLabel("Далее →").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("interview:channels:next:1").setLabel("Далее →").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("interview:back").setLabel("В меню Auto Interview").setStyle(ButtonStyle.Secondary)
+    );
+  } else if (currentPage === 1) {
+    navigation.addComponents(
+      new ButtonBuilder().setCustomId("interview:channels:prev:0").setLabel("← Голосовые каналы").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("interview:channels:next:2").setLabel("Журнал →").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("interview:back").setLabel("В меню Auto Interview").setStyle(ButtonStyle.Secondary)
     );
   } else {
     navigation.addComponents(
-      new ButtonBuilder().setCustomId("interview:channels:prev").setLabel("← Голосовые каналы").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("interview:channels:prev:1").setLabel("← Текстовые каналы").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("interview:back").setLabel("В меню Auto Interview").setStyle(ButtonStyle.Secondary)
     );
   }
   rows.push(navigation);
   const description = currentPage === 0
-    ? "Страница 1/2 — выберите три голосовых канала. Затем нажмите «Далее» для текстовых каналов."
-    : "Страница 2/2 — выберите канал отчётов и отдельный текстовый канал для уведомлений и упоминаний кандидатов.";
+    ? "Страница 1/3 — выберите три голосовых канала."
+    : currentPage === 1
+      ? "Страница 2/3 — выберите канал результатов и отдельный текстовый канал уведомлений."
+      : "Страница 3/3 — выберите отдельный текстовый журнал работы системы.";
   return { content: description + " Настройки сохраняются автоматически.", components: rows, ephemeral: true };
 }
 
@@ -122,29 +145,34 @@ function rolePanel() {
 async function preflight(guild) {
   const s = state.settings;
   if (!process.env.OPENAI_API_KEY) throw new Error("В Railway не настроена переменная OPENAI_API_KEY.");
-  if (!stateApi.hasRequiredSettings(s)) throw new Error("Не настроены все каналы и роли Auto Interview.");
+  if (!stateApi.hasRequiredSettings(s)) throw new Error("Не настроены все каналы и роли Auto Interview, включая отдельный текстовый системный журнал.");
   if (recruitment.getInterviewSettings().roleId !== s.candidateRoleId) throw new Error("Роль «Кандидат на собеседование» должна совпадать с ролью обзвона в настройках «Автоматический набор».");
-  const ids = [s.waitingVoiceChannelId, s.interviewVoiceChannelId, s.resultVoiceChannelId, s.resultsTextChannelId, s.notificationsTextChannelId];
+  const ids = [s.waitingVoiceChannelId, s.interviewVoiceChannelId, s.resultVoiceChannelId, s.resultsTextChannelId, s.notificationsTextChannelId, s.systemLogTextChannelId];
   const channels = await Promise.all(ids.map(id => guild.channels.fetch(id).catch(() => null)));
-  if (channels.some(x => !x)) throw new Error("Один или несколько каналов удалены или недоступны.");
-  if (channels[0].type !== ChannelType.GuildVoice || channels[1].type !== ChannelType.GuildVoice || channels[2].type !== ChannelType.GuildVoice || !channels[3].isTextBased() || !channels[4].isTextBased()) throw new Error("Выберите три голосовых канала, текстовый канал результатов и текстовый канал уведомлений.");
-  if (new Set(ids).size !== ids.length) throw new Error("Для Auto Interview выберите пять разных каналов.");
+  const missingIndex = channels.findIndex(x => !x);
+  if (missingIndex >= 0) throw new Error("Канал " + ids[missingIndex] + " удалён или недоступен боту.");
+  if (channels[0].type !== ChannelType.GuildVoice || channels[1].type !== ChannelType.GuildVoice || channels[2].type !== ChannelType.GuildVoice || channels.slice(3).some(channel => !channel.isTextBased())) throw new Error("Выберите три голосовых канала и три текстовых канала: результатов, уведомлений и системного журнала.");
+  if (new Set(ids).size !== ids.length) throw new Error("Для Auto Interview выберите шесть разных каналов.");
   const roles = await Promise.all([s.candidateRoleId, s.assistantRoleId, s.mediaRoleId].map(id => guild.roles.fetch(id).catch(() => null)));
-  if (roles.some(x => !x || x.managed)) throw new Error("Одна из ролей не найдена или управляется интеграцией.");
+  const missingRoleIndex = roles.findIndex(role => !role || role.managed);
+  if (missingRoleIndex >= 0) throw new Error("Роль " + [s.candidateRoleId, s.assistantRoleId, s.mediaRoleId][missingRoleIndex] + " удалена, недоступна или управляется интеграцией.");
   if (new Set([s.candidateRoleId, s.assistantRoleId, s.mediaRoleId]).size !== 3) throw new Error("Для кандидата, Assistant и Media нужны три разные роли.");
   const me = guild.members.me || await guild.members.fetchMe();
   if (!me.permissions.has("MoveMembers") || !me.permissions.has("Connect") || !me.permissions.has("Speak") || !me.permissions.has("ManageRoles")) throw new Error("Боту нужны права «Перемещать участников», «Подключаться», «Говорить» и «Управлять ролями».");
   if (roles.some(x => x.position >= me.roles.highest.position)) throw new Error("Роли Auto Interview должны находиться ниже высшей роли бота.");
-  for (const channel of channels) if (!channel.permissionsFor(me)?.has("ViewChannel")) throw new Error("У бота нет доступа к одному из каналов Auto Interview.");
+  for (const channel of channels) if (!channel.permissionsFor(me)?.has("ViewChannel")) throw new Error("В канале «" + channel.name + "» у бота отсутствует право View Channel.");
   for (const voiceChannel of channels.slice(0, 3)) {
-    if (!voiceChannel.permissionsFor(me)?.has("MoveMembers")) throw new Error("Bot needs Move Members in each interview voice channel.");
+    if (!voiceChannel.permissionsFor(me)?.has("MoveMembers")) throw new Error("В голосовом канале «" + voiceChannel.name + "» у бота отсутствует право Move Members.");
   }
   const interviewPerms = channels[1].permissionsFor(me);
   if (!interviewPerms?.has("Connect") || !interviewPerms.has("Speak")) throw new Error("В канале обзвона нужны права «Подключаться» и «Говорить» для бота.");
+  if (!channels[2].permissionsFor(roles[0])?.has("Connect")) throw new Error("Роль кандидата не имеет права Connect в голосовом канале результатов.");
   const reportPerms = channels[3].permissionsFor(me);
   if (!reportPerms?.has("SendMessages") || !reportPerms.has("EmbedLinks") || !reportPerms.has("ReadMessageHistory")) throw new Error("В канале результатов нужны права «Отправлять сообщения», «Встраивать ссылки» и «Читать историю сообщений».");
   const notificationPerms = channels[4].permissionsFor(me);
   if (!notificationPerms?.has("SendMessages") || !notificationPerms.has("ViewChannel")) throw new Error("В канале уведомлений боту нужны права «Просматривать канал» и «Отправлять сообщения».");
+  const systemLogPerms = channels[5].permissionsFor(me);
+  if (!systemLogPerms?.has("SendMessages") || !systemLogPerms.has("ViewChannel")) throw new Error("В канале системного журнала боту нужны права «Просматривать канал» и «Отправлять сообщения».");
   if (!roles[0].mentionable && !notificationPerms.has("MentionEveryone")) throw new Error("Чтобы тегать роль кандидатов, включите «Упоминать @everyone, @here и все роли» у бота или сделайте роль кандидатов упоминаемой.");
   if (channels[3].permissionsFor(guild.roles.everyone)?.has("ViewChannel")) throw new Error("Канал результатов должен быть закрыт для @everyone, так как содержит ответы кандидатов.");
   const reviewerIds = callbacks.reviewerRoleIds || [];
@@ -154,7 +182,7 @@ async function preflight(guild) {
     const role = await guild.roles.fetch(roleId).catch(() => null);
     if (role && !channels[3].permissionsFor(role)?.has("ViewChannel")) throw new Error("Роль проверяющих должна иметь доступ к каналу результатов.");
   }
-  return { waiting: channels[0], interview: channels[1], result: channels[2], reports: channels[3], notifications: channels[4] };
+  return { waiting: channels[0], interview: channels[1], result: channels[2], reports: channels[3], notifications: channels[4], systemLog: channels[5] };
 }
 
 async function discoverExistingSettings() {
@@ -179,6 +207,7 @@ async function discoverExistingSettings() {
       resultVoiceChannelId: findVoice(name => name.includes("ожид") && (name.includes("результ") || name.includes("ответ"))),
       resultsTextChannelId: findText(name => name.includes("результ") && (name.includes("собесед") || name.includes("интервью") || name.includes("обзвон")) || name === "results" || name === "результаты"),
       notificationsTextChannelId: findText(name => name.includes("уведом") && (name.includes("обзвон") || name.includes("собесед") || name.includes("кандидат"))),
+      systemLogTextChannelId: findText(name => name.includes("журнал") && (name.includes("систем") || name.includes("обзвон") || name.includes("собесед")) || name === "systemlog" || name === "лог"),
       candidateRoleId: (roleList.some(role => role.id === recruitment.getInterviewSettings().roleId) ? recruitment.getInterviewSettings().roleId : null) || findRole(name => name.includes("кандидат") && (name.includes("собесед") || name.includes("интервью"))),
       assistantRoleId: findRole(name => name === "assistant" || name.includes("assistant") || name.includes("ассистент")),
       mediaRoleId: findRole(name => name === "media" || name.includes("media") || name.includes("медиа"))
@@ -191,14 +220,15 @@ async function discoverExistingSettings() {
   const topMatches = matches.filter(item => item.score === maxScore);
   if (topMatches.length !== 1) return false;
   const { found } = topMatches[0];
-  for (const key of ["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "candidateRoleId", "assistantRoleId", "mediaRoleId"]) {
+  for (const key of ["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId", "candidateRoleId", "assistantRoleId", "mediaRoleId"]) {
     if (!state.settings[key] && found[key]) { state.settings[key] = found[key]; changed = true; }
   }
   if (changed) save();
   return changed;
 }
 
-async function syncCandidates() {
+async function syncCandidates(candidateUserIds = []) {
+  const candidatesToQueue = new Set(Array.isArray(candidateUserIds) ? candidateUserIds : [candidateUserIds]);
   const groups = new Map();
   for (const row of recruitment.getApprovedInterviewCandidates()) {
     const list = groups.get(row.userId) || [];
@@ -219,24 +249,49 @@ async function syncCandidates() {
     const row = rows[0];
     const current = state.candidates[userId];
     if (current?.status === "needs_review" && current.applicationId === row.applicationId) current.status = "queued";
-    stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
+    if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing"].includes(current?.status)) {
+      stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
+    }
   }
   state.ambiguousApplications = ambiguous;
   save();
-  if (state.settings.notificationsTextChannelId && state.settings.candidateRoleId) {
+  const candidatesToAnnounce = Object.values(state.candidates).filter(candidate =>
+    ["queued", "absent"].includes(candidate.status) && !state.announcedApplications[candidate.applicationId]
+  );
+  state.notificationWarnings ||= {};
+  const notificationWarning = async (candidate, reason) => {
+    const previous = state.notificationWarnings[candidate.applicationId];
+    if (previous?.reason === reason && Date.now() - previous.at < 3600000) return;
+    state.notificationWarnings[candidate.applicationId] = { reason, at: Date.now() };
+    save();
+    await logSystem("Уведомление о кандидате " + candidate.userId + " не отправлено: " + reason);
+  };
+  for (const candidate of candidatesToAnnounce) {
+    if (!state.settings.candidateRoleId) {
+      await notificationWarning(candidate, "роль CALL CANDIDATE не настроена.");
+      continue;
+    }
+    if (!state.settings.notificationsTextChannelId) {
+      await notificationWarning(candidate, "текстовый канал уведомлений не настроен.");
+      continue;
+    }
     const notify = await clientRef.channels.fetch(state.settings.notificationsTextChannelId).catch(() => null);
-    if (notify?.isTextBased()) {
-      for (const candidate of Object.values(state.candidates)) {
-        if (!["queued", "absent"].includes(candidate.status) || state.announcedApplications[candidate.applicationId]) continue;
-        try {
-          await notify.send({
-            content: "📣 Новый кандидат готов к обзвону: <@" + candidate.userId + ">\n<@&" + state.settings.candidateRoleId + "> — кандидат добавлен в очередь. Ожидайте приглашения в <#" + state.settings.waitingVoiceChannelId + ">.",
-            allowedMentions: { parse: [], users: [candidate.userId], roles: [state.settings.candidateRoleId] }
-          });
-          state.announcedApplications[candidate.applicationId] = new Date().toISOString();
-          save();
-        } catch (error) { console.error("Auto Interview candidate notification failed:", error.message); }
-      }
+    if (!notify?.isTextBased()) {
+      await notificationWarning(candidate, "канал уведомлений удалён, недоступен или имеет неподходящий тип.");
+      continue;
+    }
+    try {
+      await notify.send({
+        content: "📣 Новый кандидат готов к обзвону: <@" + candidate.userId + ">\n<@&" + state.settings.candidateRoleId + "> — **CALL CANDIDATE**. Статус: **ожидает собеседования**. Кандидат добавлен в очередь; ожидайте приглашения в <#" + state.settings.waitingVoiceChannelId + ">.",
+        allowedMentions: { parse: [], users: [candidate.userId], roles: [state.settings.candidateRoleId] }
+      });
+      state.announcedApplications[candidate.applicationId] = new Date().toISOString();
+      delete state.notificationWarnings[candidate.applicationId];
+      save();
+      await logSystem("Кандидат " + candidate.userId + " добавлен в очередь; уведомление роли CALL CANDIDATE отправлено.");
+    } catch (error) {
+      console.error("Auto Interview candidate notification failed:", error.message);
+      await notificationWarning(candidate, String(error.message || error).slice(0, 400));
     }
   }
   if (notices.length && state.settings.resultsTextChannelId) {
@@ -245,6 +300,17 @@ async function syncCandidates() {
       await channel.send({ content: "⚠️ Заявление кандидата ID " + notice.userId + (notice.unresolvedRole ? " не содержит подтверждённую роль Assistant или Media." : " имеет несколько одобренных направлений.") + " Автообзвон приостановлен до проверки руководством: " + notice.ids.map(id => "https://discord.com/channels/" + notice.guildId + "/" + id).join(" | "), allowedMentions: { parse: [] } });
     }
   }
+}
+
+async function queueWaitingRoomCandidates() {
+  if (!state.settings.waitingVoiceChannelId || !clientRef?.channels) return;
+  const channel = await clientRef.channels.fetch(state.settings.waitingVoiceChannelId).catch(() => null);
+  if (!channel?.isVoiceBased?.()) {
+    await logSystem("Не удалось восстановить кандидатов из канала ожидания: выбранный канал удалён, недоступен или не является голосовым.");
+    return;
+  }
+  const userIds = [...channel.members.values()].filter(member => !member.user.bot).map(member => member.id);
+  if (userIds.length) await syncCandidates(userIds);
 }
 
 function splitReportText(value, limit = 430) {
@@ -374,11 +440,38 @@ async function sendConsentPrompt(candidate) {
 
 async function waitForConsent(candidate) {
   for (let waited = 0; waited < 60000; waited += 500) {
-    if (candidate.consentChoice === "yes") return true;
-    if (candidate.consentChoice === "no") return false;
+    if (candidate.leftInterviewAt) return null;
+    if (candidate.consentChoice === "yes") return "yes";
+    if (candidate.consentChoice === "no") return "no";
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  return false;
+  return "timeout";
+}
+
+function waitForVoiceChannel(guild, userId, channelId, timeoutMs = 5000) {
+  const cachedMember = guild.members.cache.get(userId);
+  if (cachedMember?.voice.channelId === channelId) return Promise.resolve(true);
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      clientRef.off("voiceStateUpdate", onVoiceStateUpdate);
+    };
+    const onVoiceStateUpdate = (oldState, newState) => {
+      if (newState.guild.id !== guild.id || newState.id !== userId) return;
+      if (newState.channelId === channelId) {
+        cleanup();
+        resolve(true);
+      } else if (!newState.channelId) {
+        cleanup();
+        reject(new Error("Кандидат " + userId + " отключился до подтверждения перемещения."));
+      }
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("Discord не подтвердил перемещение кандидата " + userId + " в целевой голосовой канал за " + timeoutMs + "ms."));
+    }, timeoutMs);
+    clientRef.on("voiceStateUpdate", onVoiceStateUpdate);
+  });
 }
 
 async function interviewCandidate(candidate, channels, voice) {
@@ -394,11 +487,27 @@ async function interviewCandidate(candidate, channels, voice) {
     throw new Error("Кандидату " + candidate.userId + " запрещено подключаться к каналу обзвона. Проверьте разрешение Connect для его роли/категории.");
   }
   if (!stateApi.claimCandidate(state, candidate.userId)) return { skipped: true };
+  candidate.leftInterviewAt = null;
   save();
+  await logSystem("Кандидат " + candidate.userId + " закреплён за текущим собеседованием.");
   if (member.voice.channelId !== channels.interview.id) {
     console.info("[Auto Interview] Moving candidate " + candidate.userId + " from waiting to interview channel " + channels.interview.id);
     await member.voice.setChannel(channels.interview.id, "XenoCore Auto Interview");
+    try {
+      await waitForVoiceChannel(guild, candidate.userId, channels.interview.id);
+    } catch (error) {
+      const current = await guild.members.fetch(candidate.userId).catch(() => null);
+      if (!current || !current.voice.channelId) {
+        stateApi.markAbsent(state, candidate.userId);
+        candidate.lastAbsentReason = "left-during-channel-move";
+        save();
+        await logSystem("Кандидат " + candidate.userId + " отключился во время перемещения; он отмечен отсутствующим, очередь и ответы сохранены.");
+        return { absent: true, disconnected: true };
+      }
+      throw error;
+    }
     console.info("[Auto Interview] Candidate " + candidate.userId + " moved successfully.");
+    await logSystem("Кандидат " + candidate.userId + " перемещён в канал обзвона.");
   } else {
     console.info("[Auto Interview] Candidate " + candidate.userId + " is already in the interview channel; resuming.");
   }
@@ -406,11 +515,53 @@ async function interviewCandidate(candidate, channels, voice) {
   // handshake failed. Keep them in the interview room and keep their queue
   // entry/answers so a retry can resume without making them wait again.
   await voice.connect(channels.interview);
+  await logSystem("Бот подключён к голосовому каналу обзвона; соединение достигло Ready.");
+  const candidateStillPresent = async () => {
+    const current = await guild.members.fetch(candidate.userId).catch(() => null);
+    if (current?.voice.channelId === channels.interview.id && !candidate.leftInterviewAt) return true;
+    stateApi.markAbsent(state, candidate.userId);
+    candidate.lastAbsentReason = current ? "left-interview-voice-channel" : "left-guild";
+    save();
+    await logSystem("Кандидат " + candidate.userId + " отключился до завершения собеседования; ответы сохранены, кандидат отмечен отсутствующим.");
+    return false;
+  };
+  let voiceRecoveryAttempts = 0;
+  const recoverVoice = async stage => {
+    if (voice.connected) return true;
+    if (voiceRecoveryAttempts >= 2) throw new Error("Голосовое соединение потеряно на этапе «" + stage + "»; исчерпаны 2 попытки восстановления. Состояние сохранено, нажмите «Возобновить после сбоя» после проверки сети.");
+    voiceRecoveryAttempts++;
+    await logSystem("Потеряно голосовое подключение на этапе «" + stage + "»; попытка восстановления " + voiceRecoveryAttempts + "/2.");
+    await voice.connect(channels.interview);
+    await logSystem("Голосовое подключение восстановлено после сбоя.");
+    return true;
+  };
+  const speakWithRecovery = async text => {
+    try {
+      await voice.speak(text);
+    } catch (error) {
+      if (voice.connected) throw error;
+      await recoverVoice("воспроизведение аудио");
+      if (!await candidateStillPresent()) return false;
+      await voice.speak(text);
+    }
+    return true;
+  };
   if (!candidate.consent) {
     const sent = await sendConsentPrompt(candidate);
-    await voice.speak("Здравствуйте! Это автоматическое собеседование XenoCore. Я голосовой ИИ, а не человек. Проверьте личные сообщения и подтвердите или отклоните согласие. Собеседование начнётся только после вашего согласия.");
-    candidate.consent = sent ? await waitForConsent(candidate) : false;
-    candidate.consentDeclined = !candidate.consent;
+    const consentSpoken = await speakWithRecovery("Здравствуйте! Это автоматическое собеседование XenoCore. Я голосовой ИИ, а не человек. Проверьте личные сообщения и подтвердите или отклоните согласие. Собеседование начнётся только после вашего согласия.");
+    if (!consentSpoken) return { absent: true, disconnected: true };
+    const consentChoice = sent ? await waitForConsent(candidate) : "unavailable";
+    if (candidate.leftInterviewAt || consentChoice === null) {
+      stateApi.markAbsent(state, candidate.userId);
+      candidate.lastAbsentReason = "left-interview-voice-channel";
+      save();
+      await logSystem("Кандидат " + candidate.userId + " покинул канал во время согласия; собеседование остановлено.");
+      return { absent: true, disconnected: true };
+    }
+    candidate.consent = consentChoice === "yes";
+    candidate.consentDeclined = consentChoice === "no";
+    candidate.consentTimedOut = ["timeout", "unavailable"].includes(consentChoice);
+    candidate.consentChoice = consentChoice;
     save();
   }
   if (candidate.consent) {
@@ -419,26 +570,59 @@ async function interviewCandidate(candidate, channels, voice) {
     candidate.answers = candidate.answers || {};
     for (let i = Number(candidate.questionIndex || 0); i < track.questions.length; i++) {
       const q = track.questions[i];
-      await voice.speak(q.question);
-      const answer = await voice.answer(candidate.userId);
-      candidate.answers[q.id] = answer || "";
+      if (!await candidateStillPresent()) return { absent: true, disconnected: true };
+      if (!await speakWithRecovery(q.question)) return { absent: true, disconnected: true };
+      const answerOutcome = await captureAnswerWithRetries({
+        capture: () => voice.answer(candidate.userId),
+        isPresent: candidateStillPresent,
+        isRetryable: error => Boolean(error?.retryable || !voice.connected),
+        announceRetry: async (error, nextAttempt) => {
+          if (!voice.connected) await recoverVoice("получение ответа");
+          await logSystem("Не удалось распознать ответ кандидата " + candidate.userId + " (код " + String(error?.code || "UNKNOWN").slice(0, 80) + "); повтор вопроса, попытка " + nextAttempt + "/3.");
+          if (!await speakWithRecovery("Я не расслышал ответ. Пожалуйста, ответьте ещё раз.")) return false;
+          return candidateStillPresent();
+        },
+        repeatQuestion: () => speakWithRecovery(q.question),
+        maxAttempts: 3
+      });
+      if (answerOutcome.disconnected) return { absent: true, disconnected: true };
+      const answer = answerOutcome.answer;
+      candidate.answers[q.id] = answer;
       candidate.questionIndex = i + 1;
       candidate.lastAnswerSavedAt = new Date().toISOString();
       save();
+      await logSystem("Получен и сохранён ответ " + candidate.questionIndex + "/15 от кандидата " + candidate.userId + ".");
+      if (!await candidateStillPresent()) return { absent: true, disconnected: true };
+    }
+    if (!candidate.completionSpokenAt) {
+      if (!await speakWithRecovery("Спасибо за ответы. Собеседование завершено. Результаты будут переданы руководству на проверку.")) return { absent: true, disconnected: true };
+      candidate.completionSpokenAt = new Date().toISOString();
+      save();
+      await logSystem("Завершающее голосовое сообщение кандидату " + candidate.userId + " воспроизведено и сохранено.");
     }
   }
   let assessment;
-  if (candidate.consentDeclined) {
+  if (!candidate.consent) {
     const track = questions.getTrack(candidate.kind);
-    assessment = { kind: candidate.kind, label: track.label, maxPoints: 15, passThreshold: 8.5, total: 0, passedThreshold: false, details: track.questions.map(q => ({ questionId: q.id, question: q.question, answer: "", points: 0, reason: "Согласие на обработку голосового ответа не получено.", criteria: q.criteria })), assessmentSource: "consent-declined", recommendation: "Согласие на обработку голоса не получено; требуется решение руководства." };
+    const reason = candidate.consentDeclined
+      ? "Согласие на обработку голосового ответа отклонено."
+      : "Согласие на обработку голосового ответа не получено вовремя или личное сообщение недоступно.";
+    assessment = { kind: candidate.kind, label: track.label, maxPoints: 15, passThreshold: 8.5, total: 0, passedThreshold: false, details: track.questions.map(q => ({ questionId: q.id, question: q.question, answer: "", points: 0, reason, criteria: q.criteria })), assessmentSource: candidate.consentDeclined ? "consent-declined" : "consent-not-confirmed", recommendation: reason + " Требуется решение руководства." };
   } else assessment = await questions.evaluateInterviewWithAI(candidate.kind, candidate.answers || {});
   const resultId = crypto.randomUUID();
   const result = { id: resultId, userId: candidate.userId, candidateName: member.displayName, guildId: candidate.guildId, kind: candidate.kind, applicationId: candidate.applicationId, assessment, status: "pending", createdAt: new Date().toISOString(), deliveryPending: true };
   state.results[resultId] = result;
   if (!stateApi.completeCandidate(state, candidate.userId, resultId)) throw new Error("Could not complete candidate state transition.");
   save();
-  await member.voice.setChannel(channels.result.id, "Interview completed; waiting for leadership decision").catch(() => {});
+  try {
+    await member.voice.setChannel(channels.result.id, "Interview completed; waiting for leadership decision");
+    await waitForVoiceChannel(guild, candidate.userId, channels.result.id);
+    await logSystem("Собеседование кандидата " + candidate.userId + " завершено; результат и ответы сохранены, кандидат перемещён в канал результатов.");
+  } catch (error) {
+    await logSystem("Результат и ответы кандидата " + candidate.userId + " сохранены, но перемещение в канал результатов не подтверждено: " + String(error.message || error).slice(0, 350));
+  }
   await publishResult(result);
+  await logSystem("Результат кандидата " + candidate.userId + " доставлен в текстовый канал результатов.");
   return { completed: true, result };
 }
 
@@ -446,6 +630,7 @@ async function runCycle(guild, channels, options = {}) {
   if (cycleRunning) return;
   cycleRunning = true;
   const voice = createVoiceService();
+  activeVoiceService = voice;
   try {
     const started = stateApi.beginCycle(state, Date.now(), options);
     if (!started.started) {
@@ -453,6 +638,7 @@ async function runCycle(guild, channels, options = {}) {
       return;
     }
     save();
+    await logSystem("Цикл обзвона запущен; кандидатов в выбранной очереди: " + started.candidateIds.length + ".");
     // Voice connection is established per candidate, only after the candidate
     // has been moved into the interview channel (see interviewCandidate).
     const absent = [];
@@ -461,12 +647,12 @@ async function runCycle(guild, channels, options = {}) {
       const c = state.candidates[userId];
       if (!c || !["queued", "absent"].includes(c.status)) continue;
       const outcome = await interviewCandidate(c, channels, voice);
-      if (outcome.absent) absent.push(userId);
+      if (outcome.absent && !outcome.disconnected) absent.push(userId);
     }
     if (absent.length && state.settings.enabled) {
       await channels.reports.send({ content: "⏳ Кандидаты, которых не удалось вызвать в этом цикле: " + absent.join(", ") + ". Им отправлено личное сообщение с подтверждением посещения на 5 минут.", allowedMentions: { parse: [] } });
       await Promise.all(absent.map(sendAbsentPrompt));
-      for (let waited = 0; waited < 300000 && state.settings.enabled; waited += 1000) await new Promise(resolve => setTimeout(resolve, 1000));
+      for (let waited = 0; waited < 300000 && state.settings.enabled && !Object.values(state.candidates).some(candidate => candidate.status === "queued"); waited += 1000) await new Promise(resolve => setTimeout(resolve, 1000));
       for (const userId of absent) {
         if (!state.settings.enabled) break;
         const c = state.candidates[userId];
@@ -481,15 +667,21 @@ async function runCycle(guild, channels, options = {}) {
     if (options.candidateUserId) delete state.manualRequests[options.candidateUserId];
     if (!state.settings.enabled) state.cycle.nextAt = null;
     save();
+    await logSystem("Цикл завершён. Состояние очереди сохранено.");
   } catch (error) {
     stateApi.failCycle(state, error.message); save();
     const alert = "🚨 Auto Interview остановлен из-за технической ошибки. " + String(error.message).slice(0, 900) + " Сохранённые ответы оставлены в очереди. После исправления нажмите «Возобновить после сбоя».";
     await channels.reports.send({ content: alert, allowedMentions: { parse: [] } }).catch(() => {});
+    await logSystem("Цикл остановлен из-за ошибки: " + String(error.message || error).slice(0, 500) + ". Ответы и очередь сохранены.");
     await notifyOwner(alert);
     console.error("Auto Interview cycle stopped:", error);
   } finally {
     await voice.disconnect().catch(() => {});
+    activeVoiceService = null;
     cycleRunning = false;
+    if (state.settings.enabled && state.cycle.status === "idle" && Object.values(state.candidates).some(candidate => candidate.status === "queued")) {
+      tick().catch(error => console.error("Auto Interview next-candidate tick:", error));
+    }
   }
 }
 
@@ -583,8 +775,8 @@ async function handle(interaction) {
   }
   if (id === "interview:channels") { await interaction.reply(channelPanel()); return true; }
   if (id === "interview:roles") { await interaction.reply(rolePanel()); return true; }
-  if (id === "interview:channels:next") { await interaction.update(updatePayload(channelPanel(1))); return true; }
-  if (id === "interview:channels:prev") { await interaction.update(updatePayload(channelPanel(0))); return true; }
+  if (id.startsWith("interview:channels:next:")) { await interaction.update(updatePayload(channelPanel(Number(id.split(":")[3])))); return true; }
+  if (id.startsWith("interview:channels:prev:")) { await interaction.update(updatePayload(channelPanel(Number(id.split(":")[3])))); return true; }
   if (id === "interview:back") { await interaction.update(updatePayload(panel())); return true; }
   if (id === "interview:resume") {
     if (state.cycle.status !== "failed") { await interaction.reply({ content: "Нет остановленного цикла.", ephemeral: true }); return true; }
@@ -593,10 +785,52 @@ async function handle(interaction) {
   }
   if (interaction.isChannelSelectMenu() && id.startsWith("interview:channel:")) {
     const key = id.split(":")[2];
-    if (!["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId"].includes(key)) { await interaction.reply({ content: "Неизвестный параметр канала.", ephemeral: true }); return true; }
+    if (!["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId"].includes(key)) { await interaction.reply({ content: "Неизвестный параметр канала.", ephemeral: true }); return true; }
     const channel = await interaction.guild.channels.fetch(interaction.values[0]).catch(() => null);
-    if (!channel || (["resultsTextChannelId", "notificationsTextChannelId"].includes(key) ? !channel.isTextBased() : !channel.isVoiceBased())) { await interaction.reply({ content: "Выбран канал неподходящего типа.", ephemeral: true }); return true; }
-    state.settings[key] = channel.id; save(); await interaction.update(updatePayload(channelPanel(["resultsTextChannelId", "notificationsTextChannelId"].includes(key) ? 1 : 0))); return true;
+    const textKey = ["resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId"].includes(key);
+    if (!channel || (textKey ? !channel.isTextBased() : channel.type !== ChannelType.GuildVoice)) { await interaction.reply({ content: "Выбранный канал удалён, недоступен или имеет неподходящий тип.", ephemeral: true }); return true; }
+    const me = interaction.guild.members.me || await interaction.guild.members.fetchMe();
+    const perms = channel.permissionsFor(me);
+    const required = textKey
+      ? key === "resultsTextChannelId" ? ["ViewChannel", "SendMessages", "EmbedLinks", "ReadMessageHistory"] : ["ViewChannel", "SendMessages"]
+      : key === "interviewVoiceChannelId" ? ["ViewChannel", "Connect", "Speak", "MoveMembers"] : ["ViewChannel", "MoveMembers"];
+    const missing = required.filter(permission => !perms?.has(permission));
+    if (missing.length) { await interaction.reply({ content: "В канале «" + channel.name + "» у бота отсутствуют права: " + missing.join(", ") + ".", ephemeral: true }); return true; }
+    const duplicateSetting = Object.entries(state.settings).find(([setting, channelId]) =>
+      setting !== key && ["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId"].includes(setting) && channelId === channel.id
+    );
+    if (duplicateSetting) {
+      await interaction.reply({ content: "Канал уже выбран для параметра " + duplicateSetting[0] + ". Для шести функций Auto Interview нужны отдельные каналы.", ephemeral: true });
+      return true;
+    }
+    if (key === "resultsTextChannelId" && interaction.guild.roles.everyone) {
+      if (channel.permissionsFor(interaction.guild.roles.everyone)?.has("ViewChannel")) {
+        await interaction.reply({ content: "Канал результатов должен быть закрыт для @everyone: в нём хранятся ответы кандидатов.", ephemeral: true });
+        return true;
+      }
+      const ownerMember = await interaction.guild.members.fetch(OWNER_ID).catch(() => null);
+      if (!ownerMember || !channel.permissionsFor(ownerMember)?.has("ViewChannel")) {
+        await interaction.reply({ content: "У Создателя нет доступа к выбранному закрытому каналу результатов.", ephemeral: true });
+        return true;
+      }
+      for (const roleId of callbacks.reviewerRoleIds || []) {
+        const reviewerRole = await interaction.guild.roles.fetch(roleId).catch(() => null);
+        if (reviewerRole && !channel.permissionsFor(reviewerRole)?.has("ViewChannel")) {
+          await interaction.reply({ content: "Роли проверяющих " + roleId + " не предоставлен доступ к каналу результатов.", ephemeral: true });
+          return true;
+        }
+      }
+    }
+    if (key === "notificationsTextChannelId" && state.settings.candidateRoleId) {
+      const candidateRole = await interaction.guild.roles.fetch(state.settings.candidateRoleId).catch(() => null);
+      if (candidateRole && !candidateRole.mentionable && !perms.has("MentionEveryone")) {
+        await interaction.reply({ content: "Бот не может упомянуть роль кандидатов. Сделайте роль упоминаемой или выдайте боту право Mention Everyone.", ephemeral: true });
+        return true;
+      }
+    }
+    state.settings[key] = channel.id; save();
+    const page = key === "systemLogTextChannelId" ? 2 : textKey ? 1 : 0;
+    await interaction.update(updatePayload(channelPanel(page))); return true;
   }
   if (interaction.isRoleSelectMenu() && id.startsWith("interview:role:")) {
     const key = id.split(":")[2];
@@ -641,6 +875,56 @@ async function handle(interaction) {
   return false;
 }
 
+async function handleVoiceStateUpdate(oldState, newState) {
+  if (state.cycle.currentCandidateId && oldState.channelId === state.settings.interviewVoiceChannelId && newState.channelId !== state.settings.interviewVoiceChannelId) {
+    const candidate = state.candidates[state.cycle.currentCandidateId];
+    if (candidate && candidate.userId === newState.id && candidate.status === "interviewing") {
+      candidate.leftInterviewAt = new Date().toISOString();
+      candidate.lastAbsentReason = newState.guild?.members?.cache?.has(newState.id) ? "left-interview-voice-channel" : "left-guild";
+      activeVoiceService?.cancelCapture?.();
+      save();
+      await logSystem("Кандидат " + candidate.userId + " отключился от голосового канала; текущий ответ сохранится, обработка будет остановлена.");
+    }
+    return;
+  }
+
+  if (!newState.channelId || newState.channelId !== state.settings.waitingVoiceChannelId || oldState.channelId === newState.channelId || newState.id === clientRef?.user?.id) return;
+  await logSystem("Обнаружен вход пользователя " + newState.id + " в канал ожидания.");
+  await syncCandidates([newState.id]);
+  const candidate = state.candidates[newState.id];
+  if (!candidate || !["queued", "absent"].includes(candidate.status)) {
+    await logSystem("Пользователь " + newState.id + " не добавлен: нет подходящей одобренной заявки или кандидат уже обработан.");
+    return;
+  }
+  if (!state.settings.enabled || state.cycle.status === "failed") {
+    await logSystem("Кандидат " + newState.id + " остаётся в сохранённой очереди; Auto Interview выключен, занят или ожидает восстановления.");
+    return;
+  }
+  if (cycleRunning || state.cycle.status === "running") {
+    if (candidate.status === "absent") candidate.status = "queued";
+    if (state.cycle.status === "idle") state.cycle.nextAt = new Date().toISOString();
+    save();
+    await logSystem("Кандидат " + newState.id + " поставлен в сохранённую очередь; уже проводится другое собеседование.");
+    return;
+  }
+  try {
+    const guild = newState.guild;
+    const channels = await preflight(guild);
+    const member = await guild.members.fetch(newState.id).catch(() => null);
+    if (member?.voice.channelId !== channels.waiting.id) {
+      stateApi.markAbsent(state, newState.id);
+      save();
+      await logSystem("Кандидат " + newState.id + " уже покинул канал ожидания; он не потерян и отмечен отсутствующим.");
+      return;
+    }
+    await runCycle(guild, channels, { force: true, candidateUserId: newState.id });
+  } catch (error) {
+    const message = String(error.message || error).slice(0, 700);
+    await logSystem("Не удалось начать собеседование кандидата " + newState.id + ": " + message);
+    await notifyOwner("⚠️ Не удалось начать Auto Interview для кандидата " + newState.id + ": " + message);
+  }
+}
+
 async function handleMessage(message) {
   if (!message || message.author?.bot || !message.guild || !message.mentions?.users?.has(clientRef?.user?.id)) return false;
   const content = String(message.content || "").toLocaleLowerCase("ru-RU");
@@ -649,7 +933,7 @@ async function handleMessage(message) {
     await message.reply("Сейчас автоматический обзвон выключен. Попросите Создателя включить его.");
     return true;
   }
-  await syncCandidates();
+  await syncCandidates([message.author.id]);
   const candidate = state.candidates[message.author.id];
   const approved = recruitment.getApprovedInterviewCandidates().some(row => row.userId === message.author.id && row.guildId === message.guild.id && row.applicationId === candidate?.applicationId);
   if (!candidate || !approved || !["queued", "absent"].includes(candidate.status)) {
@@ -679,9 +963,18 @@ function start(client, options = {}) {
   clientRef = client; callbacks = options;
   if (!state.settings.candidateRoleId && recruitment.getInterviewSettings().roleId) { state.settings.candidateRoleId = recruitment.getInterviewSettings().roleId; save(); }
   if (state.cycle.status === "running") { stateApi.failCycle(state, "Bot restarted during an active interview.", Date.now()); save(); }
+  if (voiceStateListener) client.off("voiceStateUpdate", voiceStateListener);
+  voiceStateListener = (oldState, newState) => handleVoiceStateUpdate(oldState, newState).catch(error => {
+    console.error("Auto Interview voice state handler failed:", error);
+    notifyOwner("⚠️ Ошибка обработки голосового события Auto Interview: " + String(error.message || error).slice(0, 700));
+  });
+  client.on("voiceStateUpdate", voiceStateListener);
   if (timer) clearInterval(timer);
   timer = setInterval(() => tick().catch(error => console.error("Auto Interview tick:", error)), TICK_MS);
-  discoverExistingSettings().then(() => tick()).catch(error => console.error("Auto Interview settings discovery:", error));
+  discoverExistingSettings().then(async () => {
+    await queueWaitingRoomCandidates();
+    await tick();
+  }).catch(error => console.error("Auto Interview settings discovery:", error));
 }
 
-module.exports = { handle, handleMessage, panel, channelPanel, start, tick, getState: () => state };
+module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, getState: () => state };

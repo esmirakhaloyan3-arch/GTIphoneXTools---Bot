@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-const { wavFromPcm, pcm24MonoTo48Stereo } = require("./interview-voice");
+const { wavFromPcm, pcm24MonoTo48Stereo, transcribePcm, networkingStateLabel, redactVoiceDebug } = require("./interview-voice");
 const input = Buffer.alloc(4);
 input.writeInt16LE(1200, 0); input.writeInt16LE(-2400, 2);
 const output = pcm24MonoTo48Stereo(input);
@@ -13,4 +13,41 @@ assert.equal(wav.readUInt32LE(24), 48000);
 assert.equal(wav.readUInt16LE(22), 2);
 assert.equal(wav.readUInt32LE(40), input.length);
 assert.throws(() => pcm24MonoTo48Stereo(Buffer.from([1])), /invalid PCM16/);
-console.log("Auto Interview audio-format tests passed.");
+assert.equal(networkingStateLabel({ code: 6 }), "6 (Closed)");
+assert.equal(networkingStateLabel({ code: 4 }), "4 (Ready)");
+assert.equal(networkingStateLabel({ code: 99 }), "unavailable");
+assert.equal(redactVoiceDebug('<< {"token":"voice-secret","session_id":"session-secret","secret_key":[1,2,3]}'), '<< {"token":[redacted],"session_id":[redacted],"secret_key":[redacted]}');
+assert.equal(redactVoiceDebug('{"sessionId":"private","secretKey":[1,2],"accessToken":"private"}'), '{"sessionId":[redacted],"secretKey":[redacted],"accessToken":[redacted]}');
+
+async function testRussianTranscriptionRequest() {
+  const originalFetch = global.fetch;
+  try {
+    let request;
+    global.fetch = async (url, options) => {
+      request = { url, options };
+      return { ok: true, json: async () => ({ text: "  Проверка русского ответа.  " }) };
+    };
+    assert.equal(await transcribePcm(input, "test-api-key", "test-model"), "Проверка русского ответа.");
+    assert.equal(request.url, "https://api.openai.com/v1/audio/transcriptions");
+    assert.equal(request.options.method, "POST");
+    assert.equal(request.options.headers.Authorization, "Bearer test-api-key");
+    assert.equal(request.options.body.get("language"), "ru");
+    assert.equal(request.options.body.get("model"), "test-model");
+    assert.equal(request.options.body.get("file").type, "audio/wav");
+
+    global.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: "rate limited" } }) });
+    await assert.rejects(transcribePcm(input, "test-api-key"), error => error.code === "TRANSCRIPTION_HTTP" && error.retryable);
+
+    global.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: "invalid audio" } }) });
+    await assert.rejects(transcribePcm(input, "test-api-key"), error => error.code === "TRANSCRIPTION_HTTP" && !error.retryable);
+  } finally {
+    global.fetch = originalFetch;
+  }
+}
+
+testRussianTranscriptionRequest().then(() => {
+  console.log("Auto Interview audio-format and Russian transcription tests passed.");
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

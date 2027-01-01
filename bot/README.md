@@ -16,7 +16,7 @@
 - `BOT_DATA_DIR`: directory on a persistent disk/volume, recommended for hosted deployments.
 
 ## Run locally or on a Node.js host
-1. Install Node.js 20 or newer.
+1. Install Node.js 22.12.0 or newer (required by `@discordjs/voice`).
 2. In this directory run `npm install`.
 3. Set the environment variables above in the host's secret/environment settings.
 4. Start with `npm start`.
@@ -25,6 +25,11 @@ Invite the bot to your server with the `bot` and `applications.commands` scopes.
 
 ## Important deployment note
 The bot must run continuously on a Node.js hosting service. GitHub Actions is used for building the iOS app and is not a permanent bot host. Configure a persistent disk/volume for `BOT_DATA_DIR`, otherwise settings and pending submissions may be lost when the host replaces its filesystem.
+
+## Auto Interview
+Auto Interview stores its settings, queue, answers and report-delivery progress in `auto-interview.json` under `BOT_DATA_DIR`. Configure the three voice rooms, the private results channel, the candidate-notification channel, and a separate system-log text channel from `/menu`; the bot validates channel types and permissions before enabling interviews. Candidates are queued from approved Assistant/Media applications when they enter the waiting room. The voice stack requires Node.js 22.12.0 or newer, outbound Discord voice WebSocket and UDP connectivity, and `OPENAI_API_KEY` for speech and evaluation.
+
+After the candidate explicitly consents through the private-message prompt, the bot asks the 15 questions in Russian using Realtime TTS (`INTERVIEW_TTS_VOICE`, default `cedar`), waits for playback to finish, captures only that candidate's Discord voice stream, decodes and submits it for Russian transcription (`INTERVIEW_STT_MODEL`, default `gpt-transcribe`), and persists each non-empty transcript before advancing. Silence or retryable transcription failures repeat the current question up to three attempts; permanent recognition failures or exhausted retries pause the cycle without advancing the question. Audio is held in bounded memory buffers, not written to disk. Results and answers remain persisted for recovery.
 
 ## Current submission flow
 Submissions are created from the Discord menu form. The IPA is currently represented by an optional HTTPS download link. Automatic handoff of the IPA produced by GitHub Actions is a separate integration step and is not enabled by this bot code yet.
