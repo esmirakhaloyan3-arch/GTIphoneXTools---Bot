@@ -38,7 +38,7 @@ assert.deepEqual(state.candidates.u2.answers, {});
 assert.equal(s.finishCycle(state, 11000), true);
 assert.equal(Date.parse(state.cycle.nextAt), 11000 + 2 * 3600000);
 assert.equal(s.beginCycle(state, 11000 + 2 * 3600000 - 1).reason, "not-due");
-assert.equal(s.beginCycle(state, 11000 + 2 * 3600000 - 1, { force: true, candidateUserId: "u1" }).started, true);
+assert.equal(s.beginCycle(state, 11000 + 2 * 3600000 - 1, { force: true, candidateUserId: "u2" }).started, true);
 assert.equal(state.cycle.status, "running");
 state.cycle.status = "idle";
 assert.equal(s.beginCycle(state, 11000 + 2 * 3600000).started, true);
