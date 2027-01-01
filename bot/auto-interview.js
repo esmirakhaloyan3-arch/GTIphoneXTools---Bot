@@ -384,21 +384,28 @@ async function waitForConsent(candidate) {
 async function interviewCandidate(candidate, channels, voice) {
   const guild = await clientRef.guilds.fetch(candidate.guildId);
   const member = await guild.members.fetch(candidate.userId).catch(() => null);
-  if (!member || member.voice.channelId !== channels.waiting.id) {
+  if (!member || ![channels.waiting.id, channels.interview.id].includes(member.voice.channelId)) {
     stateApi.markAbsent(state, candidate.userId); save(); return { absent: true };
   }
-  if (!member.permissionsIn(channels.interview).has("Connect") || !member.permissionsIn(channels.result).has("Connect")) throw new Error("Кандидату " + candidate.userId + " не разрешено подключаться к каналу обзвона или ожидания результата.");
+  // The candidate only needs Connect in the interview channel to be moved
+  // there. Requiring Connect in the result channel here blocked valid moves
+  // before the interview even began; the bot can move them after completion.
+  if (!member.permissionsIn(channels.interview).has("Connect")) {
+    throw new Error("Кандидату " + candidate.userId + " запрещено подключаться к каналу обзвона. Проверьте разрешение Connect для его роли/категории.");
+  }
   if (!stateApi.claimCandidate(state, candidate.userId)) return { skipped: true };
   save();
-  await member.voice.setChannel(channels.interview.id, "XenoCore Auto Interview");
-  try {
-    // Move the candidate first. A stalled bot voice handshake must never
-    // prevent the candidate from being invited into the interview channel.
-    await voice.connect(channels.interview);
-  } catch (error) {
-    await member.voice.setChannel(channels.waiting.id, "Auto Interview voice connection failed; returning candidate to waiting").catch(() => {});
-    throw error;
+  if (member.voice.channelId !== channels.interview.id) {
+    console.info("[Auto Interview] Moving candidate " + candidate.userId + " from waiting to interview channel " + channels.interview.id);
+    await member.voice.setChannel(channels.interview.id, "XenoCore Auto Interview");
+    console.info("[Auto Interview] Candidate " + candidate.userId + " moved successfully.");
+  } else {
+    console.info("[Auto Interview] Candidate " + candidate.userId + " is already in the interview channel; resuming.");
   }
+  // Do not move the candidate back just because the bot's Discord voice
+  // handshake failed. Keep them in the interview room and keep their queue
+  // entry/answers so a retry can resume without making them wait again.
+  await voice.connect(channels.interview);
   if (!candidate.consent) {
     const sent = await sendConsentPrompt(candidate);
     await voice.speak("Здравствуйте! Это автоматическое собеседование XenoCore. Я голосовой ИИ, а не человек. Проверьте личные сообщения и подтвердите или отклоните согласие. Собеседование начнётся только после вашего согласия.");
