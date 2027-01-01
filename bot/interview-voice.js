@@ -5,7 +5,7 @@ const WebSocket = require("ws");
 const {
   joinVoiceChannel, entersState, VoiceConnectionStatus, createAudioPlayer,
   AudioPlayerStatus, createAudioResource, StreamType, EndBehaviorType,
-  NoSubscriberBehavior
+  NoSubscriberBehavior, generateDependencyReport
 } = require("@discordjs/voice");
 const prism = require("prism-media");
 
@@ -50,6 +50,7 @@ async function transcribePcm(pcm, apiKey, model = process.env.INTERVIEW_STT_MODE
 function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
   let connection = null, player = null, receiver = null, activeUserId = null, ttsSocket = null;
   let ttsReadyPromise = null;
+  let dependencyReportLogged = false;
 
   function sendTtsEvent(event) {
     if (!ttsSocket || ttsSocket.readyState !== WebSocket.OPEN) throw new Error("Realtime TTS connection is not open.");
@@ -150,6 +151,10 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
   }
 
   async function connect(channel) {
+    if (!dependencyReportLogged) {
+      console.info("[Auto Interview voice] Dependency report:\n" + generateDependencyReport());
+      dependencyReportLogged = true;
+    }
     if (!apiKey) throw new Error("OPENAI_API_KEY is missing.");
     if (!channel || !channel.guild || channel.type !== 2) throw new Error("Interview voice channel is unavailable.");
     if (connection?.state?.status === VoiceConnectionStatus.Ready && player && receiver) return connection;
