@@ -60,14 +60,19 @@ function channelPanel() {
     ["resultsTextChannelId", "Текстовый канал результатов", [ChannelType.GuildText, ChannelType.GuildAnnouncement]],
     ["notificationsTextChannelId", "Канал уведомлений и тегов обзвона", [ChannelType.GuildText, ChannelType.GuildAnnouncement]]
   ];
-  const rows = [];
-  for (let i = 0; i < defs.length; i += 2) {
-    const row = new ActionRowBuilder();
-    for (const [key, placeholder, types] of defs.slice(i, i + 2)) {
-      row.addComponents(new ChannelSelectMenuBuilder().setCustomId("interview:channel:" + key).setPlaceholder(placeholder).setChannelTypes(...types).setMinValues(1).setMaxValues(1));
-    }
-    rows.push(row);
-  }
+  // Discord channel-select menus use the full component-row width (5).
+  // Never place two select menus in one ActionRow: Discord rejects that payload
+  // with COMPONENT_LAYOUT_WIDTH_EXCEEDED (HTTP 400 / code 50035).
+  const rows = defs.map(([key, placeholder, types]) =>
+    new ActionRowBuilder().addComponents(
+      new ChannelSelectMenuBuilder()
+        .setCustomId("interview:channel:" + key)
+        .setPlaceholder(placeholder)
+        .setChannelTypes(...types)
+        .setMinValues(1)
+        .setMaxValues(1)
+    )
+  );
   rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("interview:back").setLabel("Назад").setStyle(ButtonStyle.Secondary)));
   return { content: "Выберите голосовые каналы, канал отчётов и отдельный текстовый канал для уведомлений и упоминаний кандидатов. Настройки сохраняются автоматически.", components: rows, ephemeral: true };
 }
