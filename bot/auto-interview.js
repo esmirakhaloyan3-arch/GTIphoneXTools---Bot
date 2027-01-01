@@ -181,9 +181,7 @@ async function syncCandidates() {
     const current = state.candidates[userId];
     if (current?.status === "needs_review" && current.applicationId === row.applicationId) current.status = "queued";
     const queued = stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
-    if (queued.added) {
-      state.manualRequests[row.userId] = state.manualRequests[row.userId] || null;
-    }
+    if (queued.added) state.announcedApplications[row.applicationId] = null;
   }
   state.ambiguousApplications = ambiguous;
   save();
