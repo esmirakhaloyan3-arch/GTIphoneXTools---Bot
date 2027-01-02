@@ -104,6 +104,16 @@ async function run() {
     assert.equal(login.status, 200);
     assert.equal(login.data.user.role, "player");
 
+    const duplicateCreator = await request("/api/auth/register-account", "POST", {
+      accessLogin: "creator_bootstrap",
+      accessPassword: "creator-password-123",
+      nickname: "Second_Creator",
+      login: "second_creator",
+      newPassword: "second-creator-password-123",
+      repeatPassword: "second-creator-password-123"
+    });
+    assert.equal(duplicateCreator.status, 409, "the system must keep a single creator account");
+
     const creatorAccounts = await request("/api/creator/accounts", "GET", undefined, creatorLogin.data.token);
     assert.equal(creatorAccounts.status, 200);
     const developerAccount = creatorAccounts.data.accounts.find(account => account.role === "developer");
