@@ -468,10 +468,16 @@ rolePanel.start(client);
 
 client.on("interactionCreate", async interaction => {
   try {
-    // All slash commands are reserved for the bot creator. Public panel buttons
-    // and select menus remain available according to their own permission checks.
-    if (interaction.isChatInputCommand() && !isOwner(interaction.user.id)) {
-      await interaction.reply({ content: "⛔ Команды бота доступны только Создателю.", ephemeral: true });
+    // Help and the public menu are available to every server member.
+    // Configuration, publishing and staff-management commands remain owner-only.
+    const ownerOnlyCommands = new Set([
+      "update", "news", "panel", "setuppanel",
+      "assistant-application", "media-application", "blacklist"
+    ]);
+    if (interaction.isChatInputCommand() &&
+        ownerOnlyCommands.has(interaction.commandName) &&
+        !isOwner(interaction.user.id)) {
+      await interaction.reply({ content: "⛔ Эта команда доступна только Создателю.", ephemeral: true });
       return;
     }
     if (await applications.handle(interaction, client, config, () => writeJson(CONFIG_FILE, config))) return;
