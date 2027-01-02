@@ -886,6 +886,17 @@ async function handle(interaction) {
     const role = await interaction.guild.roles.fetch(interaction.values[0]).catch(() => null);
     const me = interaction.guild.members.me || await interaction.guild.members.fetchMe();
     if (!role || role.managed || role.position >= me.roles.highest.position || !me.permissions.has("ManageRoles")) { await interaction.reply({ content: "Бот не может управлять этой ролью. Проверьте право «Управлять ролями» и иерархию.", ephemeral: true }); return true; }
+    if (key === "candidateRoleId") {
+      for (const [channelKey, label] of [["resultsTextChannelId", "канал результатов"], ["systemLogTextChannelId", "системный журнал"]]) {
+        const protectedChannelId = state.settings[channelKey];
+        if (!protectedChannelId) continue;
+        const protectedChannel = await interaction.guild.channels.fetch(protectedChannelId).catch(() => null);
+        if (protectedChannel?.permissionsFor(role)?.has("ViewChannel")) {
+          await interaction.reply({ content: "Нельзя назначить эту роль кандидатам: у неё есть доступ к закрытому каналу («" + label + "»). Сначала запретите для роли View Channel.", ephemeral: true });
+          return true;
+        }
+      }
+    }
     state.settings[key] = role.id;
     if (key === "candidateRoleId") recruitment.setInterviewCandidateRole(role.id);
     save(); await interaction.update(updatePayload(rolePanel())); return true;
