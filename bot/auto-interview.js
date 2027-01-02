@@ -6,7 +6,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, 
 const stateApi = require("./interview-state");
 const questions = require("./interview-questions");
 const { createVoiceService } = require("./interview-voice");
-const { captureAnswerWithRetries } = require("./interview-dialogue");
+const { captureAnswerWithRetries, isRepeatQuestionRequest } = require("./interview-dialogue");
 const localSpeech = require("./local-speech");
 const recruitment = require("./recruitment");
 
@@ -576,20 +576,31 @@ async function interviewCandidate(candidate, channels, voice) {
       const q = track.questions[i];
       if (!await candidateStillPresent()) return { absent: true, disconnected: true };
       if (!await speakWithRecovery(q.question)) return { absent: true, disconnected: true };
-      const answerOutcome = await captureAnswerWithRetries({
-        capture: () => voice.answer(candidate.userId),
-        isPresent: candidateStillPresent,
-        isRetryable: error => Boolean(error?.retryable || !voice.connected),
-        announceRetry: async (error, nextAttempt) => {
-          if (!voice.connected) await recoverVoice("получение ответа");
-          await logSystem("Не удалось распознать ответ кандидата " + candidate.userId + " (код " + String(error?.code || "UNKNOWN").slice(0, 80) + "); повтор вопроса, попытка " + nextAttempt + "/3.");
-          if (!await speakWithRecovery("Я не расслышал ответ. Пожалуйста, ответьте ещё раз.")) return false;
-          return candidateStillPresent();
-        },
-        repeatQuestion: () => speakWithRecovery(q.question),
-        maxAttempts: 3
-      });
-      if (answerOutcome.disconnected) return { absent: true, disconnected: true };
+      let answerOutcome;
+      let repeatRequests = 0;
+      while (true) {
+        answerOutcome = await captureAnswerWithRetries({
+          capture: () => voice.answer(candidate.userId),
+          isPresent: candidateStillPresent,
+          isRetryable: error => Boolean(error?.retryable || !voice.connected),
+          announceRetry: async (error, nextAttempt) => {
+            if (!voice.connected) await recoverVoice("получение ответа");
+            await logSystem("Не удалось надёжно распознать речь кандидата " + candidate.userId + " (код " + String(error?.code || "UNKNOWN").slice(0, 80) + "); запрошен повтор ответа.");
+            if (!await speakWithRecovery("Я не расслышал ответ. Пожалуйста, ответьте ещё раз.")) return false;
+            return candidateStillPresent();
+          },
+          repeatQuestion: () => speakWithRecovery(q.question),
+          maxAttempts: 3
+        });
+        if (answerOutcome.disconnected) return { absent: true, disconnected: true };
+        if (!isRepeatQuestionRequest(answerOutcome.answer)) break;
+        repeatRequests++;
+        if (!await speakWithRecovery("Конечно, я повторю вопрос.")) return { absent: true, disconnected: true };
+        if (!await speakWithRecovery(q.question)) return { absent: true, disconnected: true };
+        if (repeatRequests % 3 === 0) {
+          if (!await speakWithRecovery("Не торопитесь. Когда будете готовы, ответьте на этот вопрос.")) return { absent: true, disconnected: true };
+        }
+      }
       const answer = answerOutcome.answer;
       candidate.answers[q.id] = answer;
       candidate.questionIndex = i + 1;
