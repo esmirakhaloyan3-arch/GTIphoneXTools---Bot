@@ -26,7 +26,7 @@ const stub = {
   ModalBuilder: class { constructor() { return chain(); } }, TextInputBuilder: class { constructor() { return chain(); } },
   ChannelSelectMenuBuilder: class { constructor() { return chain(); } }, RoleSelectMenuBuilder: class { constructor() { return chain(); } },
   ButtonStyle: new Proxy({}, { get: () => 1 }), ChannelType: { GuildText: 0 }, TextInputStyle: { Short: 1, Paragraph: 2 },
-  GatewayIntentBits: { Guilds: 1 }, PermissionsBitField: {}, Routes: { applicationCommands: () => "/cmds" },
+  GatewayIntentBits: { Guilds: 1, DirectMessages: 2, GuildMessages: 4, GuildVoiceStates: 8 }, Partials: { Channel: 1 }, PermissionsBitField: {}, Routes: { applicationCommands: () => "/cmds" },
   SlashCommandBuilder: Cmd,
   REST: class { setToken() { return this; } async put(_r, { body }) { registered = body.map(c => c.name); } },
   Client: class { constructor() { this.user = { id: "bot-id", tag: "bot#1" }; this.guilds = { cache: new Map() }; this.channels = { fetch: async id => (id === NEWS ? channel : null) }; }
