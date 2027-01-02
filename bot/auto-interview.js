@@ -13,7 +13,6 @@ const OWNER_ID = process.env.BOT_OWNER_ID || "1424314972795830282";
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "auto-interview.json");
 const TICK_MS = 15_000;
-const COOLDOWN_MS = 3 * 86400000;
 let state = stateApi.readState(STATE_FILE), clientRef = null, callbacks = {}, timer = null, cycleRunning = false, activeVoiceService = null, voiceStateListener = null;
 const decisionLocks = new Set();
 const save = () => stateApi.writeState(STATE_FILE, state);
@@ -896,7 +895,6 @@ async function handle(interaction) {
     if (decisionLocks.has(resultId)) { await interaction.reply({ content: "Это решение уже обрабатывается.", ephemeral: true }); return true; }
     const result = state.results[resultId];
     if (!result || result.status !== "pending" || result.guildId !== interaction.guildId) { await interaction.reply({ content: "Отчёт уже обработан или недоступен.", ephemeral: true }); return true; }
-    if (decision === "reinterview" && Date.now() - Date.parse(result.createdAt) < COOLDOWN_MS) { await interaction.reply({ content: "Повторное собеседование возможно только через 3 дня после предыдущего.", ephemeral: true }); return true; }
     const member = await interaction.guild.members.fetch(result.userId).catch(() => null);
     if (!member) { await interaction.reply({ content: "Кандидат больше не состоит на сервере.", ephemeral: true }); return true; }
     const verifiedApplication = recruitment.getApprovedInterviewCandidates().find(x => x.userId === result.userId && x.guildId === result.guildId && x.applicationId === result.applicationId && x.kind === result.kind);
@@ -1009,10 +1007,6 @@ async function handleMessage(message) {
     const reconciled = stateApi.reconcileApprovedCandidate(state, [approvedApplication], { forceQueue: true });
     save();
     candidate = state.candidates[message.author.id];
-    if (reconciled.enqueueResult?.reason === "cooldown" || candidate?.status === "cooldown") {
-      await message.reply("Ваше заявление на " + (approvedApplication.kind === "assistant" ? "Assistant" : "Media") + " одобрено, но после прошлого собеседования ещё действует период ожидания. Я сохранил вашу заявку и сообщу, когда можно будет продолжить.");
-      return true;
-    }
   }
   if (!candidate || candidate.applicationId !== approvedApplication.applicationId ||
       !["queued", "absent"].includes(candidate.status)) {
