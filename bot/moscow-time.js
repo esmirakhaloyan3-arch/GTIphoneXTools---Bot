@@ -4,9 +4,9 @@ const MOSCOW_UTC_OFFSET_MINUTES = 180;
 
 // Offsets are relative to Moscow (UTC+3), not relative to UTC.
 function parseMskOffset(input) {
-  const raw = String(input ?? "").trim().toLocaleUpperCase("ru-RU").replace(/\\s+/gu, " ");
+  const raw = String(input ?? "").trim().toLocaleUpperCase("ru-RU").replace(/\s+/gu, " ");
   if (/^(?:МСК|MSK)$/u.test(raw) || raw === "") return 0;
-  const match = raw.match(/^([+-](?:\\d{1,2})(?:[.,]\\d{1,2})?)(?:\\s*(?:МСК|MSK))?$/u);
+  const match = raw.match(/^([+-](?:\d{1,2})(?:[.,]\d{1,2})?)(?:\s*(?:МСК|MSK))?$/u);
   if (!match) throw new TypeError("Укажите часовой пояс в формате «МСК», «+4 МСК» или «-2 МСК».");
   const deltaHours = Number(match[1].replace(",", "."));
   if (!Number.isFinite(deltaHours) || Math.round(deltaHours * 60) !== deltaHours * 60) {
@@ -34,10 +34,10 @@ function formatMskOffset(deltaMinutes) {
 function parseDate(dateInput) {
   const value = String(dateInput ?? "").trim();
   let year, month, day;
-  let match = value.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/u);
+  let match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/u);
   if (match) [, year, month, day] = match.map(Number);
   else {
-    match = value.match(/^(\\d{2})[.](\\d{2})[.](\\d{4})$/u);
+    match = value.match(/^(\d{2})[.](\d{2})[.](\d{4})$/u);
     if (!match) throw new TypeError("Дата должна быть в формате ГГГГ-ММ-ДД или ДД.ММ.ГГГГ.");
     [, day, month, year] = match.map(Number);
   }
@@ -50,7 +50,7 @@ function parseDate(dateInput) {
 }
 
 function parseTime(timeInput) {
-  const match = String(timeInput ?? "").trim().match(/^([01]\\d|2[0-3]):([0-5]\\d)$/u);
+  const match = String(timeInput ?? "").trim().match(/^([01]\d|2[0-3]):([0-5]\d)$/u);
   if (!match) throw new TypeError("Время должно быть в формате ЧЧ:ММ (от 00:00 до 23:59).");
   return { hour: Number(match[1]), minute: Number(match[2]) };
 }
