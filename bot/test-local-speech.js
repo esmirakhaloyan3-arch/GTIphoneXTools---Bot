@@ -26,10 +26,11 @@ assert.equal(config.piperModel, "/models/test.onnx");
 assert.equal(config.ffmpegCommand, "/tools/ffmpeg");
 assert.equal(config.threads, 4);
 assert.deepEqual(buildWhisperArgs("/tmp/candidate.wav", config), [
-  "-m", "/models/test.bin", "-l", "ru", "-t", "4", "-nt", "-np", "-f", "/tmp/candidate.wav"
+  "-m", "/models/test.bin", "-l", "ru", "-t", "4", "-bs", "5", "-bo", "5", "-tp", "0", "--prompt", "GTIphoneXTools, XenoCore, Discord, Assistant, Media, администратор, разработчик, модератор, собеседование", "-nt", "-np", "-f", "/tmp/candidate.wav"
 ]);
 assert.equal(getLocalSpeechConfig({ INTERVIEW_STT_THREADS: "99" }).threads, 8);
 assert.equal(getLocalSpeechConfig({ INTERVIEW_STT_THREADS: "0" }).threads, 2);
+assert.equal(getLocalSpeechConfig({}).whisperModel, "/opt/models/ggml-small-q5_1.bin");
 assert.equal(getLocalSpeechConfig({}).piperModel, "/opt/models/ru_RU-ruslan-medium.onnx");
 
 console.log("Local speech adapter configuration and WAV tests passed.");
