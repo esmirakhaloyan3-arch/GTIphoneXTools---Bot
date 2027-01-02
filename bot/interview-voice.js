@@ -79,8 +79,12 @@ function wavTo48kStereoPcm(wav) {
   let format = null, channels = 0, sampleRate = 0, bitsPerSample = 0, data = null;
   for (let offset = 12; offset + 8 <= wav.length;) {
     const id = wav.toString("ascii", offset, offset + 4);
-    const size = wav.readUInt32LE(offset + 4);
+    const declaredSize = wav.readUInt32LE(offset + 4);
     const body = offset + 8;
+    // Fish Audio's hosted WAV endpoint uses placeholder RIFF/data sizes
+    // (0xFFFFFF24 / 0xFFFFFF00). The actual buffered response length is authoritative.
+    const isFishPlaceholderDataSize = id === "data" && declaredSize === 0xFFFFFF00;
+    const size = isFishPlaceholderDataSize ? wav.length - body : declaredSize;
     if (body + size > wav.length) throw voiceError("Fish Audio returned a truncated WAV file.", "TTS_INVALID_AUDIO");
     if (id === "fmt " && size >= 16) {
       format = wav.readUInt16LE(body);
@@ -89,6 +93,7 @@ function wavTo48kStereoPcm(wav) {
       bitsPerSample = wav.readUInt16LE(body + 14);
     } else if (id === "data") data = wav.subarray(body, body + size);
     offset = body + size + (size % 2);
+    if (isFishPlaceholderDataSize) break;
   }
   if (format !== 1 || ![1, 2].includes(channels) || bitsPerSample !== 16 || !sampleRate || !data || data.length % (channels * 2)) {
     throw voiceError("Fish Audio WAV must contain mono/stereo PCM16 audio.", "TTS_INVALID_AUDIO");
