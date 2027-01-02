@@ -488,8 +488,11 @@ function waitForVoiceChannel(guild, userId, channelId, timeoutMs = 5000, client 
     // A REST refresh closes the remaining race where Discord updated the
     // member before this listener was attached and the cache is still stale.
     guild.members.fetch(userId).then(member => {
+      // REST member payloads do not guarantee a current voice state. Only
+      // accept a positive target-channel match; rely on gateway events for
+      // disconnect detection rather than treating an absent cache entry as
+      // proof that the candidate left voice.
       if (member?.voice.channelId === channelId) finish();
-      else if (member && !member.voice.channelId) finish(new Error("Кандидат " + userId + " отключился до подтверждения перемещения."));
     }).catch(() => {});
   });
 }
