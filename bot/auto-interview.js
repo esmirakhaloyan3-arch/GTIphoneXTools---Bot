@@ -78,6 +78,20 @@ function panel() {
   };
 }
 
+function selectActiveApprovedApplication(rows) {
+  const timestamp = value => {
+    const parsed = Date.parse(value || "");
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  return (Array.isArray(rows) ? rows : [])
+    .filter(row => row && ["assistant", "media"].includes(row.kind))
+    .slice()
+    .sort((a, b) =>
+      timestamp(b.approvedAt) - timestamp(a.approvedAt) ||
+      String(b.applicationId).localeCompare(String(a.applicationId))
+    )[0] || null;
+}
+
 function updatePayload(payload) { const copy = { ...payload }; delete copy.ephemeral; return copy; }
 
 function channelPanel(page = 0) {
@@ -235,16 +249,12 @@ async function syncCandidates(candidateUserIds = [], targetGuildId = null) {
   const previous = state.ambiguousApplications || {};
   const ambiguous = {};
   const notices = [];
-  const timestamp = value => {
-    const parsed = Date.parse(value || "");
-    return Number.isFinite(parsed) ? parsed : 0;
-  };
   for (const [userId, rows] of groups) {
     // A user may have several approved applications (including older applications
     // in other directions). Keep the newest approved Assistant/Media application
     // as the active interview record instead of blocking the candidate entirely.
-    const eligibleRows = rows.filter(row => ["assistant", "media"].includes(row.kind));
-    if (!eligibleRows.length) {
+    const row = selectActiveApprovedApplication(rows);
+    if (!row) {
       const ids = rows.map(x => x.applicationId).sort();
       ambiguous[userId] = ids;
       const current = state.candidates[userId];
@@ -252,10 +262,6 @@ async function syncCandidates(candidateUserIds = [], targetGuildId = null) {
       if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0].guildId, ids, unresolvedRole: true });
       continue;
     }
-    const row = eligibleRows.slice().sort((a, b) =>
-      timestamp(b.approvedAt) - timestamp(a.approvedAt) ||
-      String(b.applicationId).localeCompare(String(a.applicationId))
-    )[0];
     const guild = row?.guildId ? await clientRef.guilds.fetch(row.guildId).catch(() => null) : null;
     const member = guild ? await guild.members.fetch(userId).catch(() => null) : null;
     const candidateRoleId = state.settings.candidateRoleId;
@@ -1022,4 +1028,4 @@ function start(client, options = {}) {
   }).catch(error => console.error("Auto Interview settings discovery:", error));
 }
 
-module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, waitForVoiceChannel, getState: () => state };
+module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, waitForVoiceChannel, getState: () => state, selectActiveApprovedApplication };
