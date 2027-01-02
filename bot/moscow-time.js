@@ -19,7 +19,7 @@ const COMMON_TIME_ZONES = Object.freeze({
   "paris": "Europe/Paris", "france": "Europe/Paris", "франция": "Europe/Paris",
   "london": "Europe/London", "united kingdom": "Europe/London", "великобритания": "Europe/London",
   "istanbul": "Europe/Istanbul", "turkey": "Europe/Istanbul", "турция": "Europe/Istanbul",
-  "moscow": "Europe/Moscow", "москва": "Europe/Moscow", "russia": "Europe/Moscow",
+  "moscow": "Europe/Moscow", "москва": "Europe/Moscow",
   "almaty": "Asia/Almaty", "астана": "Asia/Almaty", "астана": "Asia/Almaty", "kazakhstan": "Asia/Almaty", "казахстан": "Asia/Almaty",
   "tashkent": "Asia/Tashkent", "uzbekistan": "Asia/Tashkent", "узбекистан": "Asia/Tashkent",
   "dubai": "Asia/Dubai", "uae": "Asia/Dubai", "оаэ": "Asia/Dubai",
@@ -29,8 +29,10 @@ const COMMON_TIME_ZONES = Object.freeze({
 
 function resolveTimeZone(timeZone) {
   const raw = String(timeZone || "").trim();
-  const alias = COMMON_TIME_ZONES[raw.toLocaleLowerCase("ru-RU")];
-  return alias || raw;
+  const direct = COMMON_TIME_ZONES[raw.toLocaleLowerCase("ru-RU")];
+  if (direct) return direct;
+  const city = raw.split(",")[0].trim().toLocaleLowerCase("ru-RU");
+  return COMMON_TIME_ZONES[city] || raw;
 }
 
 function validateTimeZone(timeZone) {
