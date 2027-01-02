@@ -15,6 +15,7 @@ process.env.PORT = "0";
 
 // ---- discord.js stub
 let registered = null; const handlers = {}; const sent = [];
+const emit = async (event, ...args) => { for (const handler of handlers[event] || []) await handler(...args); };
 const chain = () => new Proxy(function () {}, { get: (t, k) => k === "toJSON" ? () => ({}) : chain(), apply: () => chain() });
 class Cmd { setName(n) { this.n = n; return this; } toJSON() { return { name: this.n }; } }
 for (const k of ["setDescription", "addIntegerOption", "addBooleanOption", "addStringOption", "addChannelOption"]) Cmd.prototype[k] = function () { return this; };
@@ -30,7 +31,7 @@ const stub = {
   SlashCommandBuilder: Cmd,
   REST: class { setToken() { return this; } async put(_r, { body }) { registered = body.map(c => c.name); } },
   Client: class { constructor() { this.user = { id: "bot-id", tag: "bot#1" }; this.guilds = { cache: new Map() }; this.channels = { fetch: async id => (id === NEWS ? channel : null) }; }
-    once(e, f) { handlers[e] = f; } on(e, f) { handlers[e] = f; } async login() { if (handlers.ready) await handlers.ready(); } }
+    once(e, f) { (handlers[e] ||= []).push(f); } on(e, f) { (handlers[e] ||= []).push(f); } async login() { await emit("ready"); } }
 };
 const orig = Module._load;
 Module._load = function (req, ...rest) {
@@ -68,7 +69,7 @@ const fake = (userId, extra = {}) => {
 const cmd = (user, name, opts = {}) => fake(user, { isChatInputCommand: () => true, commandName: name, options: { getBoolean: k => opts[k] || false, getInteger: () => 1 } });
 const btn = (user, customId) => fake(user, { isButton: () => true, customId });
 const text = i => i.out.map(o => typeof o === "string" ? o : o.content || "").join("\n");
-const fire = async i => { await handlers.interactionCreate(i); return i; };
+const fire = async i => { await emit("interactionCreate", i); return i; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
@@ -118,7 +119,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   assert.deepEqual(sent[0].allowedMentions.parse, []);
 
   // poller (ready) must not re-queue or re-publish the approved release
-  await handlers.ready(); await sleep(300);
+  await emit("ready"); await sleep(300);
   assert.match(text(await fire(btn(OWNER, "menu:bot-requests"))), /нет новых заявок/);
 
   // new release → auto-queued without /update, reject path publishes nothing
