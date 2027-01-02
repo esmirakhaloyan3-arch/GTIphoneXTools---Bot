@@ -9,6 +9,16 @@ const state = s.createInitialState();
 assert.equal(s.hasRequiredSettings(state.settings), false);
 Object.assign(state.settings, { enabled: true, waitingVoiceChannelId: "wait", interviewVoiceChannelId: "call", resultVoiceChannelId: "result", resultsTextChannelId: "text", notificationsTextChannelId: "notify", systemLogTextChannelId: "log", candidateRoleId: "candidate", assistantRoleId: "assistant-role", mediaRoleId: "media-role" });
 assert.equal(s.hasRequiredSettings(state.settings), true);
+const approvedRows = [
+  { userId: "u4", guildId: "g1", kind: "assistant", applicationId: "old-app", approvedAt: "2026-12-01T10:00:00.000Z" },
+  { userId: "u4", guildId: "g1", kind: "media", applicationId: "new-app", approvedAt: "2026-12-31T10:00:00.000Z" },
+  { userId: "u4", guildId: "g1", kind: "player", applicationId: "invalid-kind", approvedAt: "2027-01-01T10:00:00.000Z" },
+  { userId: "u4", guildId: "g1", kind: "assistant", applicationId: null, approvedAt: "2027-01-02T10:00:00.000Z" }
+];
+assert.equal(s.selectLatestApprovedApplication(approvedRows).applicationId, "new-app", "latest valid approved application must win; invalid rows must be ignored");
+assert.equal(s.selectLatestApprovedApplication([approvedRows[0], approvedRows[1]]).kind, "media");
+assert.equal(s.selectLatestApprovedApplication([]), null);
+assert.equal(s.selectLatestApprovedApplication(null), null);
 assert.equal(s.enqueueCandidate(state, { userId: "u1", guildId: "g1", kind: "assistant", applicationId: "a1", now: 1000 }).added, true);
 assert.equal(s.enqueueCandidate(state, { userId: "u2", guildId: "g1", kind: "media", applicationId: "a2", now: 1000 }).added, true);
 assert.equal(s.enqueueCandidate(state, { userId: "u1", guildId: "g1", kind: "assistant", applicationId: "a1", now: 1100 }).added, false, "duplicate application must not create a second queue entry");
