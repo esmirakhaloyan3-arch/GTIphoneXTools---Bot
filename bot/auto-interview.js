@@ -685,7 +685,9 @@ async function runCycle(guild, channels, options = {}) {
     save();
     await logSystem("Цикл завершён. Состояние очереди сохранено.");
   } catch (error) {
-    stateApi.failCycle(state, error.message); save();
+    stateApi.failCycle(state, error.message);
+    if (options.candidateUserId) { const schedule = state.scheduledInterviews?.[options.candidateUserId]; if (schedule?.status === "in_progress") { schedule.status = "failed"; schedule.lastError = String(error.message || error); schedule.updatedAt = new Date().toISOString(); } }
+    save();
     const alert = "🚨 Auto Interview остановлен из-за технической ошибки. " + String(error.message).slice(0, 900) + " Сохранённые ответы оставлены в очереди. После исправления нажмите «Возобновить после сбоя».";
     await channels.reports.send({ content: alert, allowedMentions: { parse: [] } }).catch(() => {});
     await logSystem("Цикл остановлен из-за ошибки: " + String(error.message || error).slice(0, 500) + ". Ответы и очередь сохранены.");
@@ -1002,7 +1004,10 @@ async function handleScheduleMessage(message) {
     await message.reply("❌ " + error.message + "\n\nФормат:\nНик: Nick_Name\nДата: 2027-01-03\nВремя: 18:00\nЧасовой пояс: Europe/Berlin");
     return true;
   }
-  if (!parsed) return false;
+  if (!parsed) {
+    if (/^(?:ник(?:нейм)?|дата|время|часовой\\s+пояс|город|страна)\\s*[:：]/imu.test(raw)) { await message.reply("Не хватает обязательных полей. Укажите ник, дату, время и часовой пояс. Пример:\\nНик: Nick_Name\\nДата: 2027-01-03\\nВремя: 18:00\\nЧасовой пояс: Hannover, Germany"); return true; }
+    return false;
+  }
   if (!state.settings.enabled) { await message.reply("Расписание принято не будет, пока Создатель не включит Auto Interview."); return true; }
   if (!approved) { await message.reply("❌ Расписание можно отправить только после одобрения вашей заявки на обзвон."); return true; }
   await syncCandidates([message.author.id]);
