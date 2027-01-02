@@ -211,7 +211,7 @@ function createVoiceService({ speechConfig = localSpeech.getLocalSpeechConfig() 
     } finally { speechInProgress = false; }
   }
 
-  async function capturePcm(userId, { startTimeoutMs = 10000, maxDurationMs = 90000, silenceMs = 4500 } = {}) {
+  async function capturePcm(userId, { startTimeoutMs = 15000, maxDurationMs = 120000, silenceMs = 6000 } = {}) {
     if (!receiver) throw new Error("Voice receiver is not ready.");
     if (speechInProgress) throw new Error("Cannot capture a candidate response before bot playback has completed.");
     if (activeUserId) throw new Error("Another candidate is already being captured.");
@@ -250,7 +250,7 @@ function createVoiceService({ speechConfig = localSpeech.getLocalSpeechConfig() 
       decoder.on("data", chunk => {
         if (!started) { started = true; clearTimeout(startTimer); }
         size += chunk.length;
-        if (size > 48_000 * 2 * 2 * 90) return finish(voiceError("Decoded candidate audio exceeded the 90-second safety limit.", "AUDIO_BUFFER_LIMIT"));
+        if (size > 48_000 * 2 * 2 * 120) return finish(voiceError("Decoded candidate audio exceeded the 120-second safety limit.", "AUDIO_BUFFER_LIMIT"));
         chunks.push(Buffer.from(chunk));
       });
       decoder.once("end", () => finish(size ? null : voiceError("Candidate audio stream ended without decoded PCM.", "NO_SPEECH", true)));
