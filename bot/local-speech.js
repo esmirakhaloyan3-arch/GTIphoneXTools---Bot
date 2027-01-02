@@ -98,7 +98,7 @@ async function assertLocalSpeechReady(config = getLocalSpeechConfig()) {
 }
 
 function buildWhisperArgs(wavPath, config = getLocalSpeechConfig()) {
-  return ["-m", config.whisperModel, "-l", "ru", "-t", String(config.threads), "-nt", "-np", wavPath];
+  return ["-m", config.whisperModel, "-l", "ru", "-t", String(config.threads), "-nt", "-np", "-f", wavPath];
 }
 
 async function transcribePcm(pcm, config = getLocalSpeechConfig()) {
