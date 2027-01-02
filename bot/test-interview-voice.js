@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-const { wavFromPcm, pcm24MonoTo48Stereo, transcribePcm, networkingStateLabel, redactVoiceDebug, runVoiceAttempt } = require("./interview-voice");
+const { wavFromPcm, pcm24MonoTo48Stereo, wavTo48kStereoPcm, transcribePcm, generateFishSpeechPcm, networkingStateLabel, redactVoiceDebug, runVoiceAttempt } = require("./interview-voice");
 const input = Buffer.alloc(4);
 input.writeInt16LE(1200, 0); input.writeInt16LE(-2400, 2);
 const output = pcm24MonoTo48Stereo(input);
@@ -12,6 +12,10 @@ assert.equal(wav.subarray(8, 12).toString(), "WAVE");
 assert.equal(wav.readUInt32LE(24), 48000);
 assert.equal(wav.readUInt16LE(22), 2);
 assert.equal(wav.readUInt32LE(40), input.length);
+const monoWav = wavFromPcm(input, 48000, 1);
+const normalized = wavTo48kStereoPcm(monoWav);
+assert.equal(normalized.length, 8);
+assert.deepEqual([normalized.readInt16LE(0), normalized.readInt16LE(2), normalized.readInt16LE(4), normalized.readInt16LE(6)], [1200, 1200, -2400, -2400]);
 assert.throws(() => pcm24MonoTo48Stereo(Buffer.from([1])), /invalid PCM16/);
 assert.equal(networkingStateLabel({ code: 6 }), "6 (Closed)");
 assert.equal(networkingStateLabel({ code: 4 }), "4 (Ready)");
@@ -28,7 +32,7 @@ async function testRussianTranscriptionRequest() {
       return { ok: true, json: async () => ({ text: "  Проверка русского ответа.  " }) };
     };
     assert.equal(await transcribePcm(input, "test-api-key", "test-model"), "Проверка русского ответа.");
-    assert.equal(request.url, "https://api.openai.com/v1/audio/transcriptions");
+    assert.equal(request.url, "https://api.groq.com/openai/v1/audio/transcriptions");
     assert.equal(request.options.method, "POST");
     assert.equal(request.options.headers.Authorization, "Bearer test-api-key");
     assert.equal(request.options.body.get("language"), "ru");
@@ -40,6 +44,29 @@ async function testRussianTranscriptionRequest() {
 
     global.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: "invalid audio" } }) });
     await assert.rejects(transcribePcm(input, "test-api-key"), error => error.code === "TRANSCRIPTION_HTTP" && !error.retryable);
+  } finally {
+    global.fetch = originalFetch;
+  }
+}
+
+async function testFishAudioTtsRequest() {
+  const originalFetch = global.fetch;
+  try {
+    const sourceWav = wavFromPcm(input, 48000, 1);
+    let request;
+    global.fetch = async (url, options) => {
+      request = { url, options };
+      return { ok: true, arrayBuffer: async () => sourceWav.buffer.slice(sourceWav.byteOffset, sourceWav.byteOffset + sourceWav.byteLength) };
+    };
+    const pcm = await generateFishSpeechPcm("Проверка голоса", "fish-test-key");
+    assert.equal(request.url, "https://api.fish.audio/v1/tts");
+    assert.equal(request.options.method, "POST");
+    assert.equal(request.options.headers.Authorization, "Bearer fish-test-key");
+    assert.equal(request.options.headers.model, "s3-pro-free");
+    assert.deepEqual(JSON.parse(request.options.body), { text: "Проверка голоса", format: "wav", sample_rate: 48000, language: "ru" });
+    assert.equal(pcm.length, 8);
+    global.fetch = async () => ({ ok: false, status: 429, json: async () => ({ message: "rate limited" }) });
+    await assert.rejects(generateFishSpeechPcm("Повтор", "fish-test-key"), error => error.code === "TTS_HTTP" && error.retryable);
   } finally {
     global.fetch = originalFetch;
   }
@@ -75,8 +102,8 @@ async function testVoiceAttemptFailureLogging() {
   assert.deepEqual(loggerFailure, { ok: true, value: "connected" }, "a diagnostic sink failure must not fail voice setup");
 }
 
-Promise.all([testRussianTranscriptionRequest(), testVoiceAttemptFailureLogging()]).then(() => {
-  console.log("Auto Interview audio-format and Russian transcription tests passed.");
+Promise.all([testRussianTranscriptionRequest(), testFishAudioTtsRequest(), testVoiceAttemptFailureLogging()]).then(() => {
+  console.log("Auto Interview audio-format, Groq transcription, and Fish Audio TTS tests passed.");
 }).catch(error => {
   console.error(error);
   process.exitCode = 1;
