@@ -48,37 +48,38 @@ jobs:
           docker run --rm --entrypoint /usr/local/bin/whisper-cli "$image" --help >/dev/null
           docker run --rm --entrypoint /usr/local/bin/piper "$image" --help >/dev/null
           docker run --rm --entrypoint /usr/bin/ffmpeg "$image" -version >/dev/null
-          docker run --rm --entrypoint sh "$image" -c '
-            set -eu
-            test -s /opt/models/ggml-base.bin
-            test -s /opt/models/ru_RU-ruslan-medium.onnx
-            test -s /opt/models/ru_RU-ruslan-medium.onnx.json
-            ldd_output=$(ldd /usr/local/bin/whisper-cli 2>&1) || ldd_status=$?
-            printf "%s\\n" "$ldd_output"
-            if printf "%s\\n" "$ldd_output" | grep -q "not found"; then
-              echo "FAILED: whisper-cli has missing shared libraries" >&2
-              exit 1
-            fi
-            if [ "${ldd_status:-0}" -ne 0 ] && ! printf "%s\\n" "$ldd_output" | grep -q "not a dynamic executable"; then
-              echo "FAILED: ldd could not verify whisper-cli dependencies" >&2
-              exit "${ldd_status}"
-            fi
-            printf '%s\\n' 'Проверка локального синтеза и распознавания речи.' | /usr/local/bin/piper --model /opt/models/ru_RU-ruslan-medium.onnx --output_file /tmp/xenocore-smoke.wav
-            test -s /tmp/xenocore-smoke.wav
-            /usr/bin/ffmpeg -hide_banner -loglevel error -i /tmp/xenocore-smoke.wav -f s16le -acodec pcm_s16le -ar 48000 -ac 2 /tmp/xenocore-smoke.pcm
-            test -s /tmp/xenocore-smoke.pcm
-            if ! /usr/local/bin/whisper-cli -m /opt/models/ggml-base.bin -l ru -nt -np -f /tmp/xenocore-smoke.wav > /tmp/xenocore-transcript.txt 2>/tmp/xenocore-whisper.log; then
-              cat /tmp/xenocore-whisper.log >&2
-              echo "FAILED: Whisper could not process Piper-generated Russian speech" >&2
-              exit 1
-            fi
-            if ! grep -q '[^[:space:]]' /tmp/xenocore-transcript.txt; then
-              cat /tmp/xenocore-whisper.log >&2
-              echo "FAILED: Whisper returned an empty transcript for Piper-generated Russian speech" >&2
-              exit 1
-            fi
-            printf 'Local speech round-trip passed; transcript characters: %s\\n' "$(wc -m < /tmp/xenocore-transcript.txt)"
-          '
+          docker run --rm --entrypoint sh "$image" -c "$(cat <<'CONTAINER_SCRIPT'
+          set -eu
+          test -s /opt/models/ggml-base.bin
+          test -s /opt/models/ru_RU-ruslan-medium.onnx
+          test -s /opt/models/ru_RU-ruslan-medium.onnx.json
+          ldd_output=$(ldd /usr/local/bin/whisper-cli 2>&1) || ldd_status=$?
+          printf "%s\n" "$ldd_output"
+          if printf "%s\n" "$ldd_output" | grep -q "not found"; then
+            echo "FAILED: whisper-cli has missing shared libraries" >&2
+            exit 1
+          fi
+          if [ "${ldd_status:-0}" -ne 0 ] && ! printf "%s\n" "$ldd_output" | grep -q "not a dynamic executable"; then
+            echo "FAILED: ldd could not verify whisper-cli dependencies" >&2
+            exit "${ldd_status}"
+          fi
+          printf "%s\n" "Проверка локального синтеза и распознавания речи." | /usr/local/bin/piper --model /opt/models/ru_RU-ruslan-medium.onnx --output_file /tmp/xenocore-smoke.wav
+          test -s /tmp/xenocore-smoke.wav
+          /usr/bin/ffmpeg -hide_banner -loglevel error -i /tmp/xenocore-smoke.wav -f s16le -acodec pcm_s16le -ar 48000 -ac 2 /tmp/xenocore-smoke.pcm
+          test -s /tmp/xenocore-smoke.pcm
+          if ! /usr/local/bin/whisper-cli -m /opt/models/ggml-base.bin -l ru -nt -np -f /tmp/xenocore-smoke.wav > /tmp/xenocore-transcript.txt 2>/tmp/xenocore-whisper.log; then
+            cat /tmp/xenocore-whisper.log >&2
+            echo "FAILED: Whisper could not process Piper-generated Russian speech" >&2
+            exit 1
+          fi
+          if ! grep -q '[^[:space:]]' /tmp/xenocore-transcript.txt; then
+            cat /tmp/xenocore-whisper.log >&2
+            echo "FAILED: Whisper returned an empty transcript for Piper-generated Russian speech" >&2
+            exit 1
+          fi
+          printf "Local speech round-trip passed; transcript characters: %s\n" "$(wc -m < /tmp/xenocore-transcript.txt)"
+          CONTAINER_SCRIPT
+          )"
       - name: Commit generated lockfile
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         run: |
