@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   resultsTextChannelId: null,
   notificationsTextChannelId: null,
   systemLogTextChannelId: null,
+  scheduleTextChannelId: null,
   candidateRoleId: null,
   assistantRoleId: null,
   mediaRoleId: null,
@@ -98,49 +99,3 @@ function completeCandidate(state, userId, resultId, now = Date.now()) {
 
 function failCycle(state, reason, now = Date.now()) {
   const current = state.cycle.currentCandidateId && state.candidates[state.cycle.currentCandidateId];
-  if (current && current.status === "interviewing") {
-    current.status = "queued";
-    current.lastFailure = String(reason || "Technical failure");
-  }
-  state.cycle = { ...state.cycle, status: "failed", finishedAt: new Date(now).toISOString(), currentCandidateId: null, stopReason: String(reason || "Technical failure"), nextAt: null };
-  return true;
-}
-
-function finishCycle(state, now = Date.now()) {
-  if (state.cycle.status !== "running") return false;
-  state.cycle.status = "idle";
-  state.cycle.finishedAt = new Date(now).toISOString();
-  const hasQueuedCandidates = Object.values(state.candidates).some(candidate => candidate.status === "queued");
-  state.cycle.nextAt = new Date(hasQueuedCandidates ? now : now + 2 * 3600000).toISOString();
-  state.cycle.currentCandidateId = null;
-  return true;
-}
-
-function resumeAfterFailure(state, now = Date.now()) {
-  if (state.cycle.status !== "failed" || !state.settings.enabled) return false;
-  for (const c of Object.values(state.candidates)) if (c.status === "interviewing") c.status = "queued";
-  state.cycle = { status: "idle", startedAt: null, finishedAt: null, nextAt: new Date(now).toISOString(), currentCandidateId: null, stopReason: null };
-  return true;
-}
-
-function decideResult(state, resultId, decision, reviewerId, now = Date.now()) {
-  if (!["approved", "rejected", "reinterview"].includes(decision)) throw new TypeError("Unknown decision.");
-  const result = state.results[resultId];
-  if (!result || result.status !== "pending") return { ok: false, reason: "already-decided-or-missing" };
-  const c = state.candidates[result.userId];
-  if (!c || c.resultId !== resultId || c.kind !== result.kind) return { ok: false, reason: "candidate-role-mismatch" };
-  if (decision === "reinterview" && c.lastInterviewAt && now - Date.parse(c.lastInterviewAt) < 3 * 86400000) return { ok: false, reason: "cooldown" };
-  result.status = decision;
-  result.reviewedBy = reviewerId;
-  result.reviewedAt = new Date(now).toISOString();
-  if (decision === "approved") c.status = "approved";
-  else if (decision === "rejected") c.status = "rejected";
-  else {
-    c.status = "queued"; c.resultId = null; c.queuedAt = new Date(now).toISOString();
-    c.answers = {}; c.questionIndex = 0; c.completionSpokenAt = null; c.consent = false; c.consentDeclined = false; c.consentChoice = null; c.consentText = null;
-    c.attendConfirmedAt = null; c.attendPromptExpiresAt = null; c.attempts = (c.attempts || 0) + 1;
-  }
-  return { ok: true, result, candidate: c, roleId: decision === "approved" ? roleForKind(state.settings, c.kind) : null };
-}
-
-module.exports = { DEFAULT_SETTINGS, createInitialState, readState, writeState, validKind, roleForKind, hasRequiredSettings, enqueueCandidate, beginCycle, claimCandidate, markAbsent, completeCandidate, failCycle, finishCycle, resumeAfterFailure, decideResult };
