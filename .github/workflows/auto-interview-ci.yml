@@ -67,13 +67,17 @@ jobs:
             test -s /tmp/xenocore-smoke.wav
             /usr/bin/ffmpeg -hide_banner -loglevel error -i /tmp/xenocore-smoke.wav -f s16le -acodec pcm_s16le -ar 48000 -ac 2 /tmp/xenocore-smoke.pcm
             test -s /tmp/xenocore-smoke.pcm
-            transcript=$(/usr/local/bin/whisper-cli -m /opt/models/ggml-base.bin -l ru -nt -np /tmp/xenocore-smoke.wav 2>/tmp/xenocore-whisper.log)
-            if [ -z "$(printf '%s' "$transcript" | tr -d '[:space:]')" ]; then
+            if ! /usr/local/bin/whisper-cli -m /opt/models/ggml-base.bin -l ru -nt -np -f /tmp/xenocore-smoke.wav > /tmp/xenocore-transcript.txt 2>/tmp/xenocore-whisper.log; then
+              cat /tmp/xenocore-whisper.log >&2
+              echo "FAILED: Whisper could not process Piper-generated Russian speech" >&2
+              exit 1
+            fi
+            if ! grep -q '[^[:space:]]' /tmp/xenocore-transcript.txt; then
               cat /tmp/xenocore-whisper.log >&2
               echo "FAILED: Whisper returned an empty transcript for Piper-generated Russian speech" >&2
               exit 1
             fi
-            printf 'Local speech round-trip passed; transcript characters: %s\\n' "${#transcript}"
+            printf 'Local speech round-trip passed; transcript characters: %s\\n' "$(wc -m < /tmp/xenocore-transcript.txt)"
           '
       - name: Commit generated lockfile
         if: github.event_name == 'push' || github.event_name == 'pull_request'
