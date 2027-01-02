@@ -511,15 +511,20 @@ const server = http.createServer(async (req, res) => {
       })).sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0));
       return send(res, 200, { accounts });
     }
-    if (req.method === "POST" && route.startsWith("/api/developer/accounts/") && route.endsWith("/delete")) {
-      if (!requireRole(user, ["developer"])) return send(res, 403, { error: "Доступ только разработчику." });
+    if (req.method === "POST" &&
+        (route.startsWith("/api/creator/accounts/") || route.startsWith("/api/developer/accounts/")) &&
+        route.endsWith("/delete")) {
+      // Only the Creator may delete staff accounts. Keep the legacy developer
+      // URL for client compatibility, but never grant deletion rights to a developer.
+      if (!requireRole(user, ["creator"])) return send(res, 403, { error: "Удалять аккаунты может только Создатель." });
       const targetId = route.split("/")[4];
-      if (!targetId || targetId === user.id) return send(res, 400, { error: "Нельзя удалить аккаунт, под которым выполнен вход." });
+      if (!targetId) return send(res, 400, { error: "Не указан аккаунт для удаления." });
       const index = db.users.findIndex(u => u.id === targetId);
       if (index < 0) return send(res, 404, { error: "Аккаунт не найден." });
       const target = db.users[index];
-      if (target.role === "developer" && db.users.filter(u => u.role === "developer").length <= 1) {
-        return send(res, 409, { error: "Нельзя удалить последнего разработчика." });
+      if (target.role === "creator") return send(res, 409, { error: "Единственный аккаунт Создателя защищён от удаления." });
+      if (!["admin", "administrator", "developer"].includes(target.role)) {
+        return send(res, 409, { error: "Через эту функцию можно удалять только аккаунты администраторов и разработчиков." });
       }
       db.users.splice(index, 1);
       db.recovery = db.recovery.filter(item => item.userId !== targetId);
