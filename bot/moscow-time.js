@@ -14,8 +14,27 @@ function partsAt(utcInput, timeZone) {
   return { year: values.year, month: values.month, day: values.day, hour: values.hour, minute: values.minute, second: values.second };
 }
 
+const COMMON_TIME_ZONES = Object.freeze({
+  "berlin": "Europe/Berlin", "hannover": "Europe/Berlin", "hanover": "Europe/Berlin", "munich": "Europe/Berlin", "мюнхен": "Europe/Berlin", "германия": "Europe/Berlin", "germany": "Europe/Berlin",
+  "paris": "Europe/Paris", "france": "Europe/Paris", "франция": "Europe/Paris",
+  "london": "Europe/London", "united kingdom": "Europe/London", "великобритания": "Europe/London",
+  "istanbul": "Europe/Istanbul", "turkey": "Europe/Istanbul", "турция": "Europe/Istanbul",
+  "moscow": "Europe/Moscow", "москва": "Europe/Moscow", "russia": "Europe/Moscow",
+  "almaty": "Asia/Almaty", "астана": "Asia/Almaty", "астана": "Asia/Almaty", "kazakhstan": "Asia/Almaty", "казахстан": "Asia/Almaty",
+  "tashkent": "Asia/Tashkent", "uzbekistan": "Asia/Tashkent", "узбекистан": "Asia/Tashkent",
+  "dubai": "Asia/Dubai", "uae": "Asia/Dubai", "оаэ": "Asia/Dubai",
+  "new york": "America/New_York", "los angeles": "America/Los_Angeles", "chicago": "America/Chicago", "toronto": "America/Toronto",
+  "tokyo": "Asia/Tokyo", "beijing": "Asia/Shanghai", "singapore": "Asia/Singapore", "seoul": "Asia/Seoul"
+});
+
+function resolveTimeZone(timeZone) {
+  const raw = String(timeZone || "").trim();
+  const alias = COMMON_TIME_ZONES[raw.toLocaleLowerCase("ru-RU")];
+  return alias || raw;
+}
+
 function validateTimeZone(timeZone) {
-  const value = String(timeZone || "").trim();
+  const value = resolveTimeZone(timeZone);
   if (!value) throw new TypeError("Укажите часовой пояс, например Europe/Berlin.");
   try { new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0); }
   catch { throw new RangeError("Неизвестный часовой пояс. Укажите IANA-зону, например Europe/Berlin или Asia/Almaty."); }
@@ -107,7 +126,7 @@ function localDateTimeAtMskOffsetToUtc(dateInput, timeInput, offsetInput = "МС
 }
 
 module.exports = {
-  MOSCOW_TIME_ZONE, MOSCOW_UTC_OFFSET_MINUTES, validateTimeZone,
+  MOSCOW_TIME_ZONE, MOSCOW_UTC_OFFSET_MINUTES, COMMON_TIME_ZONES, resolveTimeZone, validateTimeZone,
   partsAt, offsetMinutesAt, localDateTimeToUtc, formatAtTimeZone, toMoscow,
   parseMskOffset, localDateTimeAtMskOffsetToUtc
 };
