@@ -96,6 +96,15 @@ function completeCandidate(state, userId, resultId, now = Date.now()) {
   return true;
 }
 
+function finalizeCandidate(state, userId, resultId, decision, now = Date.now()) {
+  if (!["approved", "rejected"].includes(decision)) throw new TypeError("Automatic interview decision must be approved or rejected.");
+  const candidate = state.candidates[userId];
+  if (!candidate || candidate.status !== "awaiting_decision" || candidate.resultId !== resultId) return false;
+  candidate.status = decision;
+  candidate.decisionAt = new Date(now).toISOString();
+  return true;
+}
+
 function failCycle(state, reason, now = Date.now()) {
   const current = state.cycle.currentCandidateId && state.candidates[state.cycle.currentCandidateId];
   if (current && current.status === "interviewing") {
@@ -143,4 +152,4 @@ function decideResult(state, resultId, decision, reviewerId, now = Date.now()) {
   return { ok: true, result, candidate: c, roleId: decision === "approved" ? roleForKind(state.settings, c.kind) : null };
 }
 
-module.exports = { DEFAULT_SETTINGS, createInitialState, readState, writeState, validKind, roleForKind, hasRequiredSettings, enqueueCandidate, beginCycle, claimCandidate, markAbsent, completeCandidate, failCycle, finishCycle, resumeAfterFailure, decideResult };
+module.exports = { DEFAULT_SETTINGS, createInitialState, readState, writeState, validKind, roleForKind, hasRequiredSettings, enqueueCandidate, beginCycle, claimCandidate, markAbsent, completeCandidate, finalizeCandidate, failCycle, finishCycle, resumeAfterFailure, decideResult };

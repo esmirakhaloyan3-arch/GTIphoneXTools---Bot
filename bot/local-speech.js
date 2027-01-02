@@ -78,7 +78,7 @@ function wavFromPcm(pcm, sampleRate = 48000, channels = 2) {
 function getLocalSpeechConfig(env = process.env) {
   return {
     whisperCommand: env.WHISPER_CPP_BIN || "whisper-cli",
-    whisperModel: env.WHISPER_MODEL_PATH || "/opt/models/ggml-base.bin",
+    whisperModel: env.WHISPER_MODEL_PATH || "/opt/models/ggml-small-q5_1.bin",
     piperCommand: env.PIPER_BIN || "piper",
     piperModel: env.PIPER_MODEL_PATH || "/opt/models/ru_RU-ruslan-medium.onnx",
     ffmpegCommand: env.FFMPEG_BIN || "ffmpeg",
@@ -98,7 +98,7 @@ async function assertLocalSpeechReady(config = getLocalSpeechConfig()) {
 }
 
 function buildWhisperArgs(wavPath, config = getLocalSpeechConfig()) {
-  return ["-m", config.whisperModel, "-l", "ru", "-t", String(config.threads), "-nt", "-np", "-f", wavPath];
+  return ["-m", config.whisperModel, "-l", "ru", "-t", String(config.threads), "-bs", "5", "-bo", "5", "-tp", "0", "--prompt", "GTIphoneXTools, XenoCore, Discord, Assistant, Media, администратор, разработчик, модератор, собеседование", "-nt", "-np", "-f", wavPath];
 }
 
 async function transcribePcm(pcm, config = getLocalSpeechConfig()) {
@@ -107,11 +107,17 @@ async function transcribePcm(pcm, config = getLocalSpeechConfig()) {
   }
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "xenocore-stt-"));
   const wavPath = path.join(dir, "candidate.wav");
+  const enhancedPath = path.join(dir, "candidate-enhanced.wav");
   try {
     await fs.writeFile(wavPath, wavFromPcm(pcm));
+    await runCommand(config.ffmpegCommand, [
+      "-hide_banner", "-loglevel", "error", "-y", "-i", wavPath,
+      "-af", "highpass=f=90,lowpass=f=7500,afftdn=nf=-25,dynaudnorm=f=150:g=15:p=0.9",
+      "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", enhancedPath
+    ], { timeoutMs: 30000, maxOutputBytes: 256 * 1024 });
     const result = await runCommand(config.whisperCommand, [
-      ...buildWhisperArgs(wavPath, config)
-    ], { timeoutMs: 180000, maxOutputBytes: 1024 * 1024 });
+      ...buildWhisperArgs(enhancedPath, config)
+    ], { timeoutMs: 240000, maxOutputBytes: 1024 * 1024 });
     const transcript = result.stdout.toString("utf8").replace(/\u001b\[[0-9;]*m/g, "").trim();
     if (!transcript) {
       throw Object.assign(new Error("Локальное распознавание не разобрало речь кандидата."), { code: "EMPTY_TRANSCRIPTION", retryable: true });

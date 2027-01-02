@@ -50,7 +50,7 @@ jobs:
           docker run --rm --entrypoint /usr/bin/ffmpeg "$image" -version >/dev/null
           docker run --rm -i --entrypoint sh "$image" -s <<'CONTAINER_SCRIPT'
           set -eu
-          test -s /opt/models/ggml-base.bin
+          test -s /opt/models/ggml-small-q5_1.bin
           test -s /opt/models/ru_RU-ruslan-medium.onnx
           test -s /opt/models/ru_RU-ruslan-medium.onnx.json
           ldd_output=$(ldd /usr/local/bin/whisper-cli 2>&1) || ldd_status=$?
@@ -67,7 +67,7 @@ jobs:
           test -s /tmp/xenocore-smoke.wav
           /usr/bin/ffmpeg -hide_banner -loglevel error -i /tmp/xenocore-smoke.wav -f s16le -acodec pcm_s16le -ar 48000 -ac 2 /tmp/xenocore-smoke.pcm
           test -s /tmp/xenocore-smoke.pcm
-          if ! /usr/local/bin/whisper-cli -m /opt/models/ggml-base.bin -l ru -nt -np -f /tmp/xenocore-smoke.wav > /tmp/xenocore-transcript.txt 2>/tmp/xenocore-whisper.log; then
+          if ! /usr/local/bin/whisper-cli -m /opt/models/ggml-small-q5_1.bin -l ru -bs 5 -bo 5 -tp 0 -nt -np -f /tmp/xenocore-smoke.wav > /tmp/xenocore-transcript.txt 2>/tmp/xenocore-whisper.log; then
             cat /tmp/xenocore-whisper.log >&2
             echo 'FAILED: Whisper could not process Piper-generated Russian speech' >&2
             exit 1

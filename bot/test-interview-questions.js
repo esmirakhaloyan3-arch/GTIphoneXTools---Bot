@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-const { INTERVIEW_TRACKS, getTrack, evaluateInterview } = require("./interview-questions");
+const { INTERVIEW_TRACKS, getTrack, scoreAnswer, evaluateInterview } = require("./interview-questions");
 
 assert.deepEqual(Object.keys(INTERVIEW_TRACKS).sort(), ["assistant", "media"]);
 assert.equal(getTrack("assistant").questions.length, 15);
@@ -25,4 +25,9 @@ assert.equal(emptyMedia.total, 0);
 assert.equal(emptyAssistant.passedThreshold, false);
 assert.equal(emptyMedia.passedThreshold, false);
 assert.throws(() => evaluateInterview("player", {}), /Unknown interview track/);
+
+const prioritization = scoreAnswer(getTrack("assistant").questions[13], "Сначала обработаю срочные обращения, затем займусь обычными.");
+assert.ok(prioritization.points >= 0.25, "natural Russian phrasing about urgent requests must receive partial credit");
+const escalation = scoreAnswer(getTrack("assistant").questions[12], "Объясню, что у меня нет полномочий, и передам запрос вышестоящему руководству.");
+assert.ok(escalation.points >= 0.25, "natural Russian phrasing about escalation must receive partial credit");
 console.log("Auto Interview question-bank tests passed.");
