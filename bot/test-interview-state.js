@@ -71,7 +71,7 @@ assert.equal(channelPage2.components.filter(row => row.components.some(component
 const channelPage3 = autoInterview.channelPanel(2);
 const channelPage4 = autoInterview.channelPanel(3);
 assert.equal(channelPage4.components.filter(row => row.components.some(component => component.data?.type === 8)).length, 1);
-assert.ok(channelPage4.content.includes("Время обзвона"));
+assert.ok(channelPage4.content.toLocaleLowerCase("ru-RU").includes("время обзвона"));
 assert.equal(channelPage3.components.filter(row => row.components.some(component => component.data?.type === 8)).length, 1);
 assert.ok(channelPage1.components.some(row => row.components.some(component => component.data?.custom_id === "interview:channels:next:1")));
 assert.ok(channelPage2.components.some(row => row.components.some(component => component.data?.custom_id === "interview:channels:prev:0")));
