@@ -1158,4 +1158,4 @@ function start(client, options = {}) {
   }).catch(error => console.error("Auto Interview settings discovery:", error));
 }
 
-module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, getState: () => state };
+module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, parseScheduleSubmission, getState: () => state };
