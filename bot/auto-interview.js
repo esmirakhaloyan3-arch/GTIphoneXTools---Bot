@@ -18,6 +18,7 @@ let state = stateApi.readState(STATE_FILE), clientRef = null, callbacks = {}, ti
 const decisionLocks = new Set();
 const save = () => stateApi.writeState(STATE_FILE, state);
 const isOwner = id => id === OWNER_ID;
+const hasCandidateRole = (member, roleId) => Boolean(roleId && member?.roles?.cache?.has(roleId));
 
 // Owner alerts must never break the scheduler or hide the original interview error.
 async function notifyOwner(content) {
@@ -989,7 +990,7 @@ async function handleMessage(message) {
     return true;
   }
   const member = await message.guild.members.fetch(message.author.id).catch(() => null);
-  if (!member || !member.roles.cache.has(candidateRoleId)) {
+  if (!hasCandidateRole(member, candidateRoleId)) {
     await message.reply("Досрочный обзвон доступен только участникам с ролью <@&" + candidateRoleId + ">.");
     return true;
   }
@@ -1066,4 +1067,4 @@ function start(client, options = {}) {
   }).catch(error => console.error("Auto Interview settings discovery:", error));
 }
 
-module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, getState: () => state };
+module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, hasCandidateRole, getState: () => state };
