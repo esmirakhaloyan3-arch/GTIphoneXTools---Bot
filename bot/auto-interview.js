@@ -178,12 +178,16 @@ async function preflight(guild) {
   if (!roles[0].mentionable && !notificationPerms.has("MentionEveryone")) throw new Error("Чтобы тегать роль кандидатов, включите «Упоминать @everyone, @here и все роли» у бота или сделайте роль кандидатов упоминаемой.");
   if (channels[3].permissionsFor(guild.roles.everyone)?.has("ViewChannel")) throw new Error("Канал результатов должен быть закрыт для @everyone, так как содержит ответы кандидатов.");
   if (channels[3].permissionsFor(roles[0])?.has("ViewChannel")) throw new Error("Роль кандидатов имеет доступ к закрытому каналу результатов. Запретите View Channel для роли кандидатов.");
+  if (channels[5].permissionsFor(guild.roles.everyone)?.has("ViewChannel")) throw new Error("Системный журнал должен быть закрыт для @everyone, так как содержит служебные сведения о кандидатах.");
+  if (channels[5].permissionsFor(roles[0])?.has("ViewChannel")) throw new Error("Роль кандидатов имеет доступ к закрытому системному журналу. Запретите View Channel.");
   const reviewerIds = callbacks.reviewerRoleIds || [];
   const ownerMember = await guild.members.fetch(OWNER_ID).catch(() => null);
   if (!ownerMember || !channels[3].permissionsFor(ownerMember)?.has("ViewChannel")) throw new Error("Создателю нужно выдать доступ к закрытому каналу результатов.");
+  if (!ownerMember || !channels[5].permissionsFor(ownerMember)?.has("ViewChannel")) throw new Error("Создателю нужно выдать доступ к закрытому системному журналу.");
   for (const roleId of reviewerIds) {
     const role = await guild.roles.fetch(roleId).catch(() => null);
     if (role && !channels[3].permissionsFor(role)?.has("ViewChannel")) throw new Error("Роль проверяющих должна иметь доступ к каналу результатов.");
+    if (role && !channels[5].permissionsFor(role)?.has("ViewChannel")) throw new Error("Роль проверяющих должна иметь доступ к закрытому системному журналу.");
   }
   return { waiting: channels[0], interview: channels[1], result: channels[2], reports: channels[3], notifications: channels[4], systemLog: channels[5] };
 }
@@ -244,14 +248,7 @@ async function syncCandidates(candidateUserIds = []) {
     // A candidate may have multiple approved application threads over time.
     // Keep one deterministic active interview entry: the most recently approved
     // valid Assistant/Media application. Older approvals must not block the queue.
-    const validRows = rows.filter(row =>
-      ["assistant", "media"].includes(row.kind) && row.applicationId && row.guildId
-    ).sort((a, b) => {
-      const dateA = Date.parse(a.approvedAt || "") || 0;
-      const dateB = Date.parse(b.approvedAt || "") || 0;
-      return dateB - dateA || String(b.applicationId).localeCompare(String(a.applicationId));
-    });
-    const row = validRows[0];
+    const row = stateApi.selectLatestApprovedApplication(rows);
     const current = state.candidates[userId];
     if (!row) {
       const ids = rows.map(x => x.applicationId).filter(Boolean).sort();
@@ -825,6 +822,29 @@ async function handle(interaction) {
     if (duplicateSetting) {
       await interaction.reply({ content: "Канал уже выбран для параметра " + duplicateSetting[0] + ". Для шести функций Auto Interview нужны отдельные каналы.", ephemeral: true });
       return true;
+    }
+    if (key === "systemLogTextChannelId" && interaction.guild.roles.everyone) {
+      if (channel.permissionsFor(interaction.guild.roles.everyone)?.has("ViewChannel")) {
+        await interaction.reply({ content: "Системный журнал должен быть закрыт для @everyone: он содержит служебные сведения о кандидатах.", ephemeral: true });
+        return true;
+      }
+      const candidateRole = state.settings.candidateRoleId && await interaction.guild.roles.fetch(state.settings.candidateRoleId).catch(() => null);
+      if (candidateRole && channel.permissionsFor(candidateRole)?.has("ViewChannel")) {
+        await interaction.reply({ content: "Роль кандидатов не должна видеть системный журнал. Запретите View Channel.", ephemeral: true });
+        return true;
+      }
+      const ownerMember = await interaction.guild.members.fetch(OWNER_ID).catch(() => null);
+      if (!ownerMember || !channel.permissionsFor(ownerMember)?.has("ViewChannel")) {
+        await interaction.reply({ content: "У Создателя нет доступа к закрытому системному журналу.", ephemeral: true });
+        return true;
+      }
+      for (const roleId of callbacks.reviewerRoleIds || []) {
+        const reviewerRole = await interaction.guild.roles.fetch(roleId).catch(() => null);
+        if (reviewerRole && !channel.permissionsFor(reviewerRole)?.has("ViewChannel")) {
+          await interaction.reply({ content: "Роли проверяющих " + roleId + " не предоставлен доступ к системному журналу.", ephemeral: true });
+          return true;
+        }
+      }
     }
     if (key === "resultsTextChannelId" && interaction.guild.roles.everyone) {
       if (channel.permissionsFor(interaction.guild.roles.everyone)?.has("ViewChannel")) {
