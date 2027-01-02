@@ -312,7 +312,6 @@ async function syncCandidates(candidateUserIds = []) {
       notice.userId + ". Проверить заявления: " +
       notice.ids.map(id => "https://discord.com/channels/" + notice.guildId + "/" + id).join(" | ");
     await notifyOwner(details);
-    await logSystem(details);
   }
 }
 
