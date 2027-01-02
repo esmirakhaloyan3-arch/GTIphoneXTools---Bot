@@ -45,6 +45,17 @@ function hasRequiredSettings(s) {
   return Boolean(s.waitingVoiceChannelId && s.interviewVoiceChannelId && s.resultVoiceChannelId && s.resultsTextChannelId && s.notificationsTextChannelId && s.systemLogTextChannelId && s.candidateRoleId && s.assistantRoleId && s.mediaRoleId);
 }
 
+function selectLatestApprovedApplication(rows) {
+  if (!Array.isArray(rows)) return null;
+  return rows.filter(row =>
+    row && validKind(row.kind) && row.applicationId && row.guildId && row.userId
+  ).slice().sort((a, b) => {
+    const dateA = Date.parse(a.approvedAt || "") || 0;
+    const dateB = Date.parse(b.approvedAt || "") || 0;
+    return dateB - dateA || String(b.applicationId).localeCompare(String(a.applicationId));
+  })[0] || null;
+}
+
 function enqueueCandidate(state, { userId, guildId, kind, applicationId, now = Date.now() }) {
   if (!userId || !guildId || !applicationId || !validKind(kind)) throw new TypeError("A verified user, guild, application ID and assistant or media kind are required.");
   const old = state.candidates[userId];
@@ -143,4 +154,4 @@ function decideResult(state, resultId, decision, reviewerId, now = Date.now()) {
   return { ok: true, result, candidate: c, roleId: decision === "approved" ? roleForKind(state.settings, c.kind) : null };
 }
 
-module.exports = { DEFAULT_SETTINGS, createInitialState, readState, writeState, validKind, roleForKind, hasRequiredSettings, enqueueCandidate, beginCycle, claimCandidate, markAbsent, completeCandidate, failCycle, finishCycle, resumeAfterFailure, decideResult };
+module.exports = { DEFAULT_SETTINGS, createInitialState, readState, writeState, validKind, roleForKind, hasRequiredSettings, selectLatestApprovedApplication, enqueueCandidate, beginCycle, claimCandidate, markAbsent, completeCandidate, failCycle, finishCycle, resumeAfterFailure, decideResult };
