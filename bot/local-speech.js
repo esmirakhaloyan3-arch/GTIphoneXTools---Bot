@@ -106,7 +106,7 @@ async function transcribePcm(pcm, config = getLocalSpeechConfig()) {
   try {
     await fs.writeFile(wavPath, wavFromPcm(pcm));
     const result = await runCommand(config.whisperCommand, [
-      "-m", config.whisperModel, "-f", wavPath, "-l", "ru", "-t", String(config.threads), "-nt", "-np"
+      "-m", config.whisperModel, "-l", "ru", "-t", String(config.threads), "-nt", "-np", wavPath
     ], { timeoutMs: 180000, maxOutputBytes: 1024 * 1024 });
     const transcript = result.stdout.toString("utf8").replace(/\u001b\[[0-9;]*m/g, "").trim();
     if (!transcript) {
