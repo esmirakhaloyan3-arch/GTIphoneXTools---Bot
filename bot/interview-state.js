@@ -18,14 +18,14 @@ const DEFAULT_SETTINGS = Object.freeze({
 });
 
 function createInitialState() {
-  return { version: 1, settings: { ...DEFAULT_SETTINGS }, candidates: {}, manualRequests: {}, announcedApplications: {}, notificationWarnings: {}, cycle: { status: "idle", startedAt: null, finishedAt: null, nextAt: null, currentCandidateId: null, stopReason: null }, results: {} };
+  return { version: 1, settings: { ...DEFAULT_SETTINGS }, candidates: {}, manualRequests: {}, scheduledInterviews: {}, announcedApplications: {}, notificationWarnings: {}, cycle: { status: "idle", startedAt: null, finishedAt: null, nextAt: null, currentCandidateId: null, stopReason: null }, results: {} };
 }
 
 function readState(file) {
   try {
     const value = JSON.parse(fs.readFileSync(file, "utf8"));
     if (!value || typeof value !== "object") return createInitialState();
-    return { ...createInitialState(), ...value, settings: { ...DEFAULT_SETTINGS, ...(value.settings || {}) }, candidates: value.candidates || {}, manualRequests: value.manualRequests || {}, announcedApplications: value.announcedApplications || {}, notificationWarnings: value.notificationWarnings || {}, cycle: { ...createInitialState().cycle, ...(value.cycle || {}) }, results: value.results || {} };
+    return { ...createInitialState(), ...value, settings: { ...DEFAULT_SETTINGS, ...(value.settings || {}) }, candidates: value.candidates || {}, manualRequests: value.manualRequests || {}, scheduledInterviews: value.scheduledInterviews || {}, announcedApplications: value.announcedApplications || {}, notificationWarnings: value.notificationWarnings || {}, cycle: { ...createInitialState().cycle, ...(value.cycle || {}) }, results: value.results || {} };
   } catch { return createInitialState(); }
 }
 
