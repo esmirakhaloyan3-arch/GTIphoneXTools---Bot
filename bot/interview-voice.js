@@ -177,7 +177,7 @@ function createVoiceService({ groqApiKey = process.env.GROQ_API_KEY, fishApiKey 
 async function connect(channel) {
     if (!dependencyReportLogged) {
       console.info("[Auto Interview voice] Dependency report:\n" + generateDependencyReport());
-      console.info("[Auto Interview voice] Loaded modules: Node.js " + process.version + ", @discordjs/voice " + voiceVersion + ", @snazzah/davey " + daveVersion + ".);
+      console.info("[Auto Interview voice] Loaded modules: Node.js " + process.version + ", @discordjs/voice " + voiceVersion + ", @snazzah/davey " + daveVersion + ".");
       dependencyReportLogged = true;
     }
     if (!channel || !channel.guild || channel.type !== 2) throw new Error("Interview voice channel is unavailable.");
