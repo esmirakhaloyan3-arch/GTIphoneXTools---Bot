@@ -15,7 +15,7 @@ const DATA_DIR = process.env.BOT_DATA_DIR || path.join(__dirname, "data");
 const STATE_FILE = path.join(DATA_DIR, "auto-interview.json");
 const TICK_MS = 15_000;
 const COOLDOWN_MS = 3 * 86400000;
-let state = stateApi.readState(STATE_FILE), clientRef = null, callbacks = {}, timer = null, cycleRunning = false, activeVoiceService = null, voiceStateListener = null;
+let state = stateApi.readState(STATE_FILE), clientRef = null, callbacks = {}, timer = null, cycleRunning = false, scheduleDispatchRunning = false, activeVoiceService = null, voiceStateListener = null;
 const decisionLocks = new Set();
 const save = () => stateApi.writeState(STATE_FILE, state);
 const isOwner = id => id === OWNER_ID;
@@ -1024,9 +1024,12 @@ async function handleScheduleMessage(message) {
 }
 
 async function dispatchDueSchedules() {
+  if (scheduleDispatchRunning) return;
+  scheduleDispatchRunning = true;
+  try {
   const now = Date.now();
   for (const schedule of Object.values(state.scheduledInterviews || {})) {
-    if (!schedule || schedule.status !== "scheduled" || Date.parse(schedule.utcAt) > now) continue;
+    if (!schedule || schedule.status !== "scheduled" || Date.parse(schedule.utcAt) > now || (schedule.retryAt && Date.parse(schedule.retryAt) > now)) continue;
     const approved = approvedApplication(schedule.userId, schedule.guildId);
     if (!approved || approved.applicationId !== schedule.applicationId) {
       schedule.status = "cancelled"; schedule.updatedAt = new Date().toISOString(); save();
@@ -1035,7 +1038,7 @@ async function dispatchDueSchedules() {
     }
     const channel = await clientRef.channels.fetch(schedule.sourceChannelId || state.settings.scheduleTextChannelId).catch(() => null);
     if (!channel?.isTextBased()) {
-      schedule.lastError = "Schedule text channel unavailable"; schedule.updatedAt = new Date().toISOString(); save();
+      schedule.lastError = "Schedule text channel unavailable"; schedule.retryAt = new Date(now + 60000).toISOString(); schedule.updatedAt = new Date().toISOString(); save();
       await notifyOwner("⚠️ Не найден канал «Время обзвона» для приглашения кандидата " + schedule.userId + ". Проверьте настройки Auto Interview.");
       continue;
     }
@@ -1051,10 +1054,11 @@ async function dispatchDueSchedules() {
       schedule.status = "invited"; schedule.invitationMessageId = sent.id;
       schedule.invitedAt = new Date().toISOString(); schedule.updatedAt = new Date().toISOString(); save();
     } catch (error) {
-      schedule.lastError = String(error.message || error); schedule.updatedAt = new Date().toISOString(); save();
+      schedule.lastError = String(error.message || error); schedule.retryAt = new Date(Date.now() + 60000).toISOString(); schedule.updatedAt = new Date().toISOString(); save();
       await notifyOwner("⚠️ Не удалось отправить приглашение кандидату " + schedule.userId + ": " + schedule.lastError);
     }
   }
+  } finally { scheduleDispatchRunning = false; }
 }
 
 async function acceptScheduledInterview(interaction, schedule) {
