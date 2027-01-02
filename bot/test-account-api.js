@@ -5,13 +5,21 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { once } = require("node:events");
+const net = require("node:net");
 
 async function run() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "xenocore-account-api-"));
+  const probe = net.createServer();
+  await new Promise((resolve, reject) => {
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", resolve);
+  });
+  const port = probe.address().port;
+  await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
   Object.assign(process.env, {
     AUTH_SESSION_SECRET: "test-session-secret-".repeat(3),
     BOT_DATA_DIR: dataDir,
-    PORT: "0",
+    PORT: String(port),
     PLAYER_LOGIN: "legacy_player",
     PLAYER_PASSWORD: "legacy-player-password-123"
   });
@@ -20,8 +28,8 @@ async function run() {
   try {
     await once(server, "listening");
     const address = server.address();
-    assert.ok(address && typeof address === "object" && address.port > 0);
-    const base = "http://127.0.0.1:" + address.port;
+    assert.ok(address && typeof address === "object" && address.port === port);
+    const base = "http://127.0.0.1:" + port;
     const request = async (route, method = "GET", body) => {
       const response = await fetch(base + route, {
         method,
