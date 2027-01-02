@@ -675,7 +675,7 @@ async function publishCycleSummary(guild, candidateIds, cycleStartedAt) {
     "**Кто не прошёл:**",
     bullets(failed)
   ].join("\n");
-  const channel = channelsText = await guild.channels.fetch(state.settings.resultsTextChannelId).catch(() => null);
+  const channel = await guild.channels.fetch(state.settings.resultsTextChannelId).catch(() => null);
   if (!channel?.isTextBased()) throw new Error("Текстовый канал итогов обзвона недоступен.");
   if (state.cycle.lastSummaryCycleStartedAt === cycleStartedAt && state.cycle.lastSummaryMessageId) return state.cycle.lastSummaryMessageId;
   const message = await channel.send({ content, allowedMentions: { parse: [] } });
