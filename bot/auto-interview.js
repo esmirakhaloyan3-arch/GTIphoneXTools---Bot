@@ -224,38 +224,57 @@ async function discoverExistingSettings() {
   return changed;
 }
 
-async function syncCandidates(candidateUserIds = []) {
+async function syncCandidates(candidateUserIds = [], targetGuildId = null) {
   const candidatesToQueue = new Set(Array.isArray(candidateUserIds) ? candidateUserIds : [candidateUserIds]);
   const groups = new Map();
   for (const row of recruitment.getApprovedInterviewCandidates()) {
+    if (targetGuildId && row.guildId !== targetGuildId) continue;
     const list = groups.get(row.userId) || [];
     list.push(row); groups.set(row.userId, list);
   }
   const previous = state.ambiguousApplications || {};
   const ambiguous = {};
   const notices = [];
+  const timestamp = value => {
+    const parsed = Date.parse(value || "");
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
   for (const [userId, rows] of groups) {
-    const row = rows[0];
+    // A user may have several approved applications (including older applications
+    // in other directions). Keep the newest approved Assistant/Media application
+    // as the active interview record instead of blocking the candidate entirely.
+    const eligibleRows = rows.filter(row => ["assistant", "media"].includes(row.kind));
+    if (!eligibleRows.length) {
+      const ids = rows.map(x => x.applicationId).sort();
+      ambiguous[userId] = ids;
+      const current = state.candidates[userId];
+      if (current && ["queued", "absent", "needs_review", "awaiting_role"].includes(current.status)) current.status = "needs_review";
+      if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0].guildId, ids, unresolvedRole: true });
+      continue;
+    }
+    const row = eligibleRows.slice().sort((a, b) =>
+      timestamp(b.approvedAt) - timestamp(a.approvedAt) ||
+      String(b.applicationId).localeCompare(String(a.applicationId))
+    )[0];
     const guild = row?.guildId ? await clientRef.guilds.fetch(row.guildId).catch(() => null) : null;
     const member = guild ? await guild.members.fetch(userId).catch(() => null) : null;
     const candidateRoleId = state.settings.candidateRoleId;
     const hasCandidateRole = Boolean(member && candidateRoleId && member.roles.cache.has(candidateRoleId));
     if (!hasCandidateRole) {
       const current = state.candidates[userId];
-      if (current && ["queued", "absent"].includes(current.status)) current.status = "awaiting_role";
+      if (current && ["queued", "absent", "needs_review"].includes(current.status)) current.status = "awaiting_role";
       continue;
     }
-    if (rows.length > 1 || !["assistant", "media"].includes(rows[0].kind)) {
-      const ids = rows.map(x => x.applicationId).sort();
-      ambiguous[userId] = ids;
-      const current = state.candidates[userId];
-      if (current && ["queued", "absent", "needs_review"].includes(current.status)) current.status = "needs_review";
-      if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0].guildId, ids, unresolvedRole: rows.length === 1 });
-      continue;
-    }
+    delete ambiguous[userId];
     const current = state.candidates[userId];
-    if (current?.status === "needs_review" && current.applicationId === row.applicationId) current.status = "queued";
-    if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing"].includes(current?.status)) {
+    if (current && current.applicationId !== row.applicationId && ["queued", "absent", "needs_review", "awaiting_role"].includes(current.status)) {
+      current.status = "superseded";
+      current.supersededByApplicationId = row.applicationId;
+      current.supersededAt = new Date().toISOString();
+    }
+    const refreshed = state.candidates[userId];
+    if (refreshed?.status === "needs_review" && refreshed.applicationId === row.applicationId) refreshed.status = "queued";
+    if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing", "awaiting_role"].includes(refreshed?.status)) {
       stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
     }
   }
@@ -316,7 +335,7 @@ async function queueWaitingRoomCandidates() {
     return;
   }
   const userIds = [...channel.members.values()].filter(member => !member.user.bot).map(member => member.id);
-  if (userIds.length) await syncCandidates(userIds);
+  if (userIds.length) await syncCandidates(userIds, channel.guild.id);
 }
 
 function splitReportText(value, limit = 430) {
@@ -959,7 +978,7 @@ async function handleMessage(message) {
     await message.reply("Сейчас автоматический обзвон выключен. Попросите Создателя включить его.");
     return true;
   }
-  await syncCandidates([message.author.id]);
+  await syncCandidates([message.author.id], message.guild.id);
   const candidate = state.candidates[message.author.id];
   const approved = recruitment.getApprovedInterviewCandidates().some(row => row.userId === message.author.id && row.guildId === message.guild.id && row.applicationId === candidate?.applicationId);
   if (!candidate || !approved || !["queued", "absent"].includes(candidate.status)) {
