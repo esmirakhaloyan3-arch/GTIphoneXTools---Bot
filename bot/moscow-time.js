@@ -20,7 +20,7 @@ const COMMON_TIME_ZONES = Object.freeze({
   "london": "Europe/London", "united kingdom": "Europe/London", "великобритания": "Europe/London",
   "istanbul": "Europe/Istanbul", "turkey": "Europe/Istanbul", "турция": "Europe/Istanbul",
   "moscow": "Europe/Moscow", "москва": "Europe/Moscow",
-  "almaty": "Asia/Almaty", "астана": "Asia/Almaty", "астана": "Asia/Almaty", "kazakhstan": "Asia/Almaty", "казахстан": "Asia/Almaty",
+  "almaty": "Asia/Almaty", "astana": "Asia/Almaty", "астана": "Asia/Almaty", "астана": "Asia/Almaty", "kazakhstan": "Asia/Almaty", "казахстан": "Asia/Almaty",
   "tashkent": "Asia/Tashkent", "uzbekistan": "Asia/Tashkent", "узбекистан": "Asia/Tashkent",
   "dubai": "Asia/Dubai", "uae": "Asia/Dubai", "оаэ": "Asia/Dubai",
   "new york": "America/New_York", "los angeles": "America/Los_Angeles", "chicago": "America/Chicago", "toronto": "America/Toronto",
