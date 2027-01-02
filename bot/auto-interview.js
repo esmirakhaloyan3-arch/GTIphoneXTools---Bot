@@ -137,9 +137,9 @@ function channelPanel(page = 0) {
   }
   rows.push(navigation);
   const description = currentPage === 0
-    ? "Страница 1/3 — выберите три голосовых канала."
+    ? "Страница 1/4 — выберите три голосовых канала."
     : currentPage === 1
-      ? "Страница 2/3 — выберите канал результатов и отдельный текстовый канал уведомлений."
+      ? "Страница 2/4 — выберите канал результатов и отдельный текстовый канал уведомлений."
        : currentPage === 2 ? "Страница 3/4 — выберите отдельный текстовый журнал работы системы." : "Страница 4/4 — выберите канал, где кандидаты будут отправлять время обзвона.";
   return { content: description + " Настройки сохраняются автоматически.", components: rows, ephemeral: true };
 }
@@ -813,7 +813,7 @@ async function handle(interaction) {
     const key = id.split(":")[2];
     if (!["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId", "scheduleTextChannelId"].includes(key)) { await interaction.reply({ content: "Неизвестный параметр канала.", ephemeral: true }); return true; }
     const channel = await interaction.guild.channels.fetch(interaction.values[0]).catch(() => null);
-    const textKey = ["resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId"].includes(key);
+    const textKey = ["resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId", "scheduleTextChannelId"].includes(key);
     if (!channel || (textKey ? !channel.isTextBased() : channel.type !== ChannelType.GuildVoice)) { await interaction.reply({ content: "Выбранный канал удалён, недоступен или имеет неподходящий тип.", ephemeral: true }); return true; }
     const me = interaction.guild.members.me || await interaction.guild.members.fetchMe();
     const perms = channel.permissionsFor(me);
@@ -826,7 +826,7 @@ async function handle(interaction) {
       setting !== key && ["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId", "scheduleTextChannelId"].includes(setting) && channelId === channel.id
     );
     if (duplicateSetting) {
-      await interaction.reply({ content: "Канал уже выбран для параметра " + duplicateSetting[0] + ". Для шести функций Auto Interview нужны отдельные каналы.", ephemeral: true });
+      await interaction.reply({ content: "Канал уже выбран для параметра " + duplicateSetting[0] + ". Для функций Auto Interview нужны отдельные каналы.", ephemeral: true });
       return true;
     }
     if (key === "resultsTextChannelId" && interaction.guild.roles.everyone) {
@@ -979,6 +979,7 @@ async function handleScheduleMessage(message) {
   const immediate = /^(?:сейчас|могу сейчас|готов(?:а)?|можно сейчас)[.!\\s]*$/iu.test(raw);
   const approved = approvedApplication(message.author.id, message.guild.id);
   if (immediate) {
+    if (!state.settings.enabled) { await message.reply("Auto Interview сейчас выключен. Попросите Создателя включить его."); return true; }
     if (!approved) { await message.reply("Сначала дождитесь одобрения заявления на обзвон. После одобрения напишите «сейчас» ещё раз."); return true; }
     await syncCandidates([message.author.id]);
     const candidate = state.candidates[message.author.id];
@@ -995,6 +996,7 @@ async function handleScheduleMessage(message) {
     return true;
   }
   if (!parsed) return false;
+  if (!state.settings.enabled) { await message.reply("Расписание принято не будет, пока Создатель не включит Auto Interview."); return true; }
   if (!approved) { await message.reply("❌ Расписание можно отправить только после одобрения вашей заявки на обзвон."); return true; }
   await syncCandidates([message.author.id]);
   const candidate = state.candidates[message.author.id];
