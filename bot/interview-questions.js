@@ -50,24 +50,55 @@ function getTrack(kind) {
   return INTERVIEW_TRACKS[kind];
 }
 
+function normalizeRussianWord(word) {
+  let value = String(word || "").toLocaleLowerCase("ru-RU").replace(/ё/gu, "е");
+  if (value.length < 5) return value;
+  return value.replace(/(иями|ями|ами|ого|его|ому|ему|ыми|ими|ая|яя|ое|ее|ые|ие|ый|ий|ой|ам|ям|ах|ях|ов|ев|ей|ом|ем|ую|юю|а|я|ы|и|е|у|ю|ь)$/u, "");
+}
+
+const STOP_WORDS = new Set(["это", "как", "что", "для", "или", "при", "после", "перед", "если", "надо", "нужно", "будет", "быть", "ваш", "ваша", "ваши", "они", "его", "ему", "вам", "вы", "мы", "они", "чтобы", "свой", "свои", "также", "уже"]);
+const CONCEPT_GROUPS = [
+  ["сроч", "приоритет", "критич", "экстрен"],
+  ["руковод", "ответствен", "уполномоч", "старш"],
+  ["спокой", "вежлив", "коррект", "делов"],
+  ["провер", "анализ", "диагност", "воспроизвед", "ошибк", "лог", "код"],
+  ["конфиденц", "секрет", "приват", "доступ", "данн"],
+  ["подтверж", "доказ", "факт", "проверяем"],
+  ["сообщ", "уведом", "перед", "эскалир", "обрат"],
+  ["соглас", "одобр", "разреш", "лиценз"],
+  ["план", "распредел", "срок", "график", "очеред"],
+  ["исправ", "устран", "реш", "восстанов"]
+];
+
+function expandedTokens(value) {
+  const tokens = String(value || "").toLocaleLowerCase("ru-RU").replace(/ё/gu, "е").match(/[а-яa-z0-9]+/gu) || [];
+  const normalized = new Set(tokens.filter(token => token.length > 3 && !STOP_WORDS.has(token)).map(normalizeRussianWord));
+  for (const group of CONCEPT_GROUPS) {
+    const stems = group.map(normalizeRussianWord);
+    if ([...normalized].some(token => stems.some(stem => stem.length > 3 && (token.startsWith(stem) || stem.startsWith(token))))) {
+      for (const stem of stems) normalized.add(stem);
+    }
+  }
+  return normalized;
+}
+
 function scoreAnswer(question, answer) {
   const text = String(answer || "").trim();
-  if (!text) return { points: 0, reason: "Ответ не получен." };
-  // This is a conservative rubric-based baseline, not a keyword-only final
-  // judgement. The production speech/AI evaluator can refine it later.
-  const words = text.toLocaleLowerCase("ru-RU").match(/[\p{L}\p{N}]+/gu) || [];
-  const normalized = words.join(" ");
+  if (!text) return { points: 0, reason: "Ответ не получен.", matchedCriteria: 0 };
+  const answerTokens = expandedTokens(text);
   const matched = question.criteria.filter(criterion => {
-    const terms = criterion.toLocaleLowerCase("ru-RU").split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 4);
-    return terms.some(term => normalized.includes(term));
+    const criterionTokens = [...expandedTokens(criterion)].filter(token => token.length > 3);
+    return criterionTokens.some(token => [...answerTokens].some(answerToken =>
+      answerToken === token || answerToken.startsWith(token) || token.startsWith(answerToken)
+    ));
   }).length;
-  if (matched >= Math.ceil(question.criteria.length * 0.7)) {
-    return { points: 1, reason: "Ответ содержит большинство ключевых критериев; требуется проверка руководством." };
-  }
-  if (matched >= Math.ceil(question.criteria.length * 0.3) || words.length >= 12) {
-    return { points: 0.5, reason: "Ответ частично раскрывает критерии; требуется проверка руководством." };
-  }
-  return { points: 0, reason: "Ключевые критерии не подтверждены; требуется проверка руководством." };
+  const points = Math.round((matched / question.criteria.length) * 4) / 4;
+  const reason = points >= 0.75
+    ? "Подтверждена большая часть критериев ответа."
+    : points >= 0.25
+      ? "Подтверждена часть критериев; ответ оценивается по смысловым признакам."
+      : "Ключевые критерии ответа не обнаружены.";
+  return { points, reason, matchedCriteria: matched };
 }
 
 function evaluateInterview(kind, answers) {
