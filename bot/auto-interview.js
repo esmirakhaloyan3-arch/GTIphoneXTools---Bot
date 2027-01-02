@@ -273,7 +273,7 @@ async function syncCandidates(candidateUserIds = [], targetGuildId = null) {
       current.supersededAt = new Date().toISOString();
     }
     const refreshed = state.candidates[userId];
-    if (refreshed?.status === "needs_review" && refreshed.applicationId === row.applicationId) refreshed.status = "queued";
+    if (refreshed && refreshed.applicationId === row.applicationId && ["needs_review", "awaiting_role"].includes(refreshed.status)) refreshed.status = "queued";
     if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing", "awaiting_role"].includes(refreshed?.status)) {
       stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
     }
