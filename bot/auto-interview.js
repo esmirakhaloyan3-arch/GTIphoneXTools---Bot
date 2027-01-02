@@ -648,6 +648,9 @@ async function interviewCandidate(candidate, channels, voice) {
     }
   }
   if (!stateApi.completeCandidate(state, candidate.userId, resultId)) throw new Error("Could not complete candidate state transition.");
+  if (!stateApi.finalizeCandidate(state, candidate.userId, resultId, passed ? "approved" : "rejected")) {
+    throw new Error("Could not persist the automatic candidate decision.");
+  }
   save();
   try {
     await member.voice.setChannel(channels.result.id, "Interview completed; waiting for leadership decision");
