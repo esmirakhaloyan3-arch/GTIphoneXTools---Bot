@@ -129,7 +129,7 @@ async function synthesizeSpeechPcm(text, config = getLocalSpeechConfig()) {
     });
     const converted = await runCommand(config.ffmpegCommand, [
       "-hide_banner", "-loglevel", "error", "-i", wavPath, "-f", "s16le", "-acodec", "pcm_s16le", "-ar", "48000", "-ac", "2", "pipe:1"
-    ], { timeoutMs: 30000, maxOutputBytes: 16 * 1024 * 1024 });
+    ], { timeoutMs: 30000, maxOutputBytes: 20 * 1024 * 1024 });
     if (!converted.stdout.length || converted.stdout.length % 4 !== 0) {
       throw new Error("Piper produced an invalid audio stream.");
     }
