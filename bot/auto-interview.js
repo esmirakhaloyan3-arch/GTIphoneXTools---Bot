@@ -219,6 +219,7 @@ async function discoverExistingSettings() {
       resultsTextChannelId: findText(name => name.includes("результ") && (name.includes("собесед") || name.includes("интервью") || name.includes("обзвон")) || name === "results" || name === "результаты"),
       notificationsTextChannelId: findText(name => name.includes("уведом") && (name.includes("обзвон") || name.includes("собесед") || name.includes("кандидат"))),
       systemLogTextChannelId: findText(name => name.includes("журнал") && (name.includes("систем") || name.includes("обзвон") || name.includes("собесед")) || name === "systemlog" || name === "лог"),
+      scheduleTextChannelId: findText(name => name === "времяобзвона" || name.includes("время") && name.includes("обзвон")),
       candidateRoleId: (roleList.some(role => role.id === recruitment.getInterviewSettings().roleId) ? recruitment.getInterviewSettings().roleId : null) || findRole(name => name.includes("кандидат") && (name.includes("собесед") || name.includes("интервью"))),
       assistantRoleId: findRole(name => name === "assistant" || name.includes("assistant") || name.includes("ассистент")),
       mediaRoleId: findRole(name => name === "media" || name.includes("media") || name.includes("медиа"))
