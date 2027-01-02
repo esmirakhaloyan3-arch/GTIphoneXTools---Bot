@@ -980,11 +980,35 @@ async function handleMessage(message) {
     await message.reply("Сейчас автоматический обзвон выключен. Попросите Создателя включить его.");
     return true;
   }
-  await syncCandidates([message.author.id]);
-  const candidate = state.candidates[message.author.id];
-  const approved = recruitment.getApprovedInterviewCandidates().some(row => row.userId === message.author.id && row.guildId === message.guild.id && row.applicationId === candidate?.applicationId);
-  if (!candidate || !approved || !["queued", "absent"].includes(candidate.status)) {
-    await message.reply("Я не нашёл для вас активную одобренную заявку на собеседование. Сначала подайте заявку и дождитесь её одобрения.");
+  // Resolve approval from the recruitment source of truth first. Do not rely on
+  // a possibly stale/missing Auto Interview cache entry: manual approvals for
+  // Assistant and Media are stored with their own application kind and thread ID.
+  const approvedRows = recruitment.getApprovedInterviewCandidates()
+    .filter(row => row.userId === message.author.id && row.guildId === message.guild.id);
+  const approvedApplication = stateApi.selectLatestApprovedApplication(approvedRows);
+  if (!approvedApplication) {
+    await message.reply("Я пока не вижу одобренного заявления на обзвон. Проверьте, что Создатель одобрил именно ваше заявление на пост Assistant или Media.");
+    return true;
+  }
+  let candidate = state.candidates[message.author.id];
+  if (!candidate || candidate.applicationId !== approvedApplication.applicationId ||
+      !["queued", "absent"].includes(candidate.status)) {
+    const reconciled = stateApi.reconcileApprovedCandidate(state, [approvedApplication], { forceQueue: true });
+    save();
+    candidate = state.candidates[message.author.id];
+    if (reconciled.enqueueResult?.reason === "cooldown" || candidate?.status === "cooldown") {
+      await message.reply("Ваше заявление на " + (approvedApplication.kind === "assistant" ? "Assistant" : "Media") + " одобрено, но после прошлого собеседования ещё действует период ожидания. Я сохранил вашу заявку и сообщу, когда можно будет продолжить.");
+      return true;
+    }
+  }
+  if (!candidate || candidate.applicationId !== approvedApplication.applicationId ||
+      !["queued", "absent"].includes(candidate.status)) {
+    if (candidate && ["interviewing", "awaiting_decision"].includes(candidate.status)) {
+      await message.reply("Ваше собеседование уже запущено. Ожидайте приглашения в голосовой канал.");
+    } else {
+      await message.reply("Ваше заявление на " + (approvedApplication.kind === "assistant" ? "Assistant" : "Media") + " одобрено, но очередь собеседования сейчас занята или требует восстановления. Я сохранил одобрение; Создатель получит уведомление.");
+      await notifyOwner("⚠️ Не удалось поставить одобренного кандидата " + message.author.id + " (" + approvedApplication.kind + ", заявление " + approvedApplication.applicationId + ") в очередь Auto Interview. Статус: " + String(candidate?.status || "не создан") + ".");
+    }
     return true;
   }
   if (cycleRunning || state.cycle.status === "running" || state.cycle.status === "failed") {
