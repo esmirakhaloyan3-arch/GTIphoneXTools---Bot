@@ -1,48 +1,25 @@
 "use strict";
 const assert = require("node:assert/strict");
-const { wavFromPcm, pcm24MonoTo48Stereo, transcribePcm, networkingStateLabel, redactVoiceDebug, runVoiceAttempt } = require("./interview-voice");
-const input = Buffer.alloc(4);
-input.writeInt16LE(1200, 0); input.writeInt16LE(-2400, 2);
-const output = pcm24MonoTo48Stereo(input);
-assert.equal(output.length, 16);
-assert.deepEqual([0, 2, 4, 6, 8, 10, 12, 14].map(i => output.readInt16LE(i)), [1200, 1200, 1200, 1200, -2400, -2400, -2400, -2400]);
+const { wavFromPcm, transcribePcm, networkingStateLabel, redactVoiceDebug, runVoiceAttempt } = require("./interview-voice");
+
+const input = Buffer.alloc(8);
 const wav = wavFromPcm(input, 48000, 2);
 assert.equal(wav.subarray(0, 4).toString(), "RIFF");
 assert.equal(wav.subarray(8, 12).toString(), "WAVE");
 assert.equal(wav.readUInt32LE(24), 48000);
 assert.equal(wav.readUInt16LE(22), 2);
 assert.equal(wav.readUInt32LE(40), input.length);
-assert.throws(() => pcm24MonoTo48Stereo(Buffer.from([1])), /invalid PCM16/);
 assert.equal(networkingStateLabel({ code: 6 }), "6 (Closed)");
 assert.equal(networkingStateLabel({ code: 4 }), "4 (Ready)");
 assert.equal(networkingStateLabel({ code: 99 }), "unavailable");
 assert.equal(redactVoiceDebug('<< {"token":"voice-secret","session_id":"session-secret","secret_key":[1,2,3]}'), '<< {"token":[redacted],"session_id":[redacted],"secret_key":[redacted]}');
 assert.equal(redactVoiceDebug('{"sessionId":"private","secretKey":[1,2],"accessToken":"private"}'), '{"sessionId":[redacted],"secretKey":[redacted],"accessToken":[redacted]}');
 
-async function testRussianTranscriptionRequest() {
-  const originalFetch = global.fetch;
-  try {
-    let request;
-    global.fetch = async (url, options) => {
-      request = { url, options };
-      return { ok: true, json: async () => ({ text: "  Проверка русского ответа.  " }) };
-    };
-    assert.equal(await transcribePcm(input, "test-api-key", "test-model"), "Проверка русского ответа.");
-    assert.equal(request.url, "https://api.openai.com/v1/audio/transcriptions");
-    assert.equal(request.options.method, "POST");
-    assert.equal(request.options.headers.Authorization, "Bearer test-api-key");
-    assert.equal(request.options.body.get("language"), "ru");
-    assert.equal(request.options.body.get("model"), "test-model");
-    assert.equal(request.options.body.get("file").type, "audio/wav");
-
-    global.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: "rate limited" } }) });
-    await assert.rejects(transcribePcm(input, "test-api-key"), error => error.code === "TRANSCRIPTION_HTTP" && error.retryable);
-
-    global.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: "invalid audio" } }) });
-    await assert.rejects(transcribePcm(input, "test-api-key"), error => error.code === "TRANSCRIPTION_HTTP" && !error.retryable);
-  } finally {
-    global.fetch = originalFetch;
-  }
+async function testLocalTranscriptionRejectsInvalidAudio() {
+  await assert.rejects(
+    transcribePcm(Buffer.alloc(0), {}),
+    error => error.code === "INVALID_AUDIO"
+  );
 }
 
 async function testVoiceAttemptFailureLogging() {
@@ -62,7 +39,7 @@ async function testVoiceAttemptFailureLogging() {
   );
   assert.equal(result.ok, false);
   assert.equal(result.value, expected, "the original connection failure must be preserved");
-  assert.equal(logs.length, 2, "the same initialized logger must work in the operation and its failure handler");
+  assert.equal(logs.length, 2);
   assert.match(logs[1], /simulated Discord voice handshake failure/);
   assert.doesNotMatch(logs.join("\n"), /eventLog is not defined/);
 
@@ -72,11 +49,11 @@ async function testVoiceAttemptFailureLogging() {
     async error => { throw error; },
     () => { throw new Error("logger unavailable"); }
   );
-  assert.deepEqual(loggerFailure, { ok: true, value: "connected" }, "a diagnostic sink failure must not fail voice setup");
+  assert.deepEqual(loggerFailure, { ok: true, value: "connected" });
 }
 
-Promise.all([testRussianTranscriptionRequest(), testVoiceAttemptFailureLogging()]).then(() => {
-  console.log("Auto Interview audio-format and Russian transcription tests passed.");
+Promise.all([testLocalTranscriptionRejectsInvalidAudio(), testVoiceAttemptFailureLogging()]).then(() => {
+  console.log("Auto Interview local audio and voice-attempt tests passed.");
 }).catch(error => {
   console.error(error);
   process.exitCode = 1;
