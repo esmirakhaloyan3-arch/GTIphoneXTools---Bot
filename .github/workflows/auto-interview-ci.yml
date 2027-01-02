@@ -38,6 +38,8 @@ jobs:
       - name: Run bot tests
         working-directory: bot
         run: npm test
+      - name: Build local speech Docker image
+        run: docker build -f bot/Dockerfile -t xenocore-bot-local-speech bot
       - name: Commit generated lockfile
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         run: |
