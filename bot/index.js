@@ -487,29 +487,6 @@ client.on("interactionCreate", async interaction => {
       return;
     }
     if (await rolePanel.handle(interaction, client)) return;
-    if (interaction.isChatInputCommand() && interaction.commandName === "test-announcement") {
-      if (!isOwner(interaction.user.id)) {
-        await interaction.reply({ content: "Тестировать объявления может только владелец бота.", ephemeral: true });
-        return;
-      }
-      const variant = interaction.options.getInteger("variant", true) - 1;
-      const sample = {
-        releaseId: `preview-${variant + 1}`,
-        title: "Тестовое обновление GTIphoneXTools",
-        version: "ТЕСТ-132",
-        createdAt: new Date().toISOString(),
-        changelog: "• Проверка оформления объявления\n• Проверка отображения версии и даты\n• Проверка ссылки на загрузку",
-        downloadUrl: "https://github.com/tengiskhaloyan4-dev/GTIphoneXTools/releases",
-        notifyEveryone: false
-      };
-      await interaction.reply({
-        content: `🧪 **Предпросмотр варианта ${variant + 1} из 6**\n\n${announcementText(sample, false, variant)}`,
-        allowedMentions: { parse: [] },
-        ephemeral: true
-      });
-      return;
-    }
-
     if (interaction.isChatInputCommand() && interaction.commandName === "help") {
       const help = new EmbedBuilder()
         .setColor(0xD4AF37)
@@ -523,7 +500,6 @@ client.on("interactionCreate", async interaction => {
           { name: "📦 Обновления", value: [
             "`/update` — запустить сборку приложения и отслеживать GitHub Actions. Только Создатель.",
             "`/update force:true` — запустить сборку принудительно, даже если новых изменений приложения не найдено. Только Создатель.",
-            "`/test-announcement variant:<1–6>` — посмотреть тестовый вариант объявления. Выберите номер стиля от 1 до 6. Только Создатель.",
             "`/news title:<заголовок> text:<описание> channel:<канал>` — подготовить и опубликовать официальную новость после предпросмотра. Только Создатель."
           ].join("\n") },
           { name: "🎭 Панель ролей", value: [
@@ -538,8 +514,8 @@ client.on("interactionCreate", async interaction => {
           ].join("\n") },
           { name: "🎙️ Auto Interview", value: [
             "В /menu → Auto Interview настраиваются голосовые каналы ожидания, обзвона и результата, канал отчётов и три роли.",
-            "После включения бот проводит отдельное 15-вопросное голосовое собеседование для Assistant или Media, сохраняет ответы и отправляет руководству отчёт с оценкой ИИ.",
-            "Кандидат должен дать согласие на преобразование голоса в текст; аудиофайлы не сохраняются. Решение об одобрении, отказе или повторном собеседовании принимает руководство."
+            "После включения бот проводит отдельное 15-вопросное голосовое собеседование для Assistant или Media, локально распознаёт ответы через Whisper.cpp, озвучивает вопросы через Piper и отправляет руководству отчёт с предварительной эвристической оценкой.",
+            "Кандидат должен дать согласие на локальную обработку голоса. Аудиофайлы временно создаются и удаляются; текст ответов сохраняется. Решение об одобрении, отказе или повторном собеседовании принимает руководство."
            ].join("\n") },
           { name: "🤖 Автоматический набор", value: [
             "В панели `/blacklist` откройте кнопку «Автоматический набор». Создатель настраивает порог 0–100, роль для обзвона, канал журнала и период повторной подачи.",
