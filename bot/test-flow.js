@@ -17,7 +17,7 @@ process.env.PORT = "0";
 let registered = null; const handlers = {}; const sent = [];
 const chain = () => new Proxy(function () {}, { get: (t, k) => k === "toJSON" ? () => ({}) : chain(), apply: () => chain() });
 class Cmd { setName(n) { this.n = n; return this; } toJSON() { return { name: this.n }; } }
-for (const k of ["setDescription", "addIntegerOption", "addBooleanOption"]) Cmd.prototype[k] = function () { return this; };
+for (const k of ["setDescription", "addIntegerOption", "addBooleanOption", "addStringOption", "addChannelOption"]) Cmd.prototype[k] = function () { return this; };
 const channel = { isTextBased: () => true, guild: {}, send: async m => { sent.push(m); return { id: "m" }; }, messages: { fetch: async () => null } };
 const stub = {
   ActionRowBuilder: class { constructor() { this.components = []; } addComponents(...c) { this.components.push(...c); return this; } },
@@ -29,7 +29,7 @@ const stub = {
   GatewayIntentBits: { Guilds: 1 }, PermissionsBitField: {}, Routes: { applicationCommands: () => "/cmds" },
   SlashCommandBuilder: Cmd,
   REST: class { setToken() { return this; } async put(_r, { body }) { registered = body.map(c => c.name); } },
-  Client: class { constructor() { this.user = { tag: "bot#1" }; this.channels = { fetch: async id => (id === NEWS ? channel : null) }; }
+  Client: class { constructor() { this.user = { id: "bot-id", tag: "bot#1" }; this.guilds = { cache: new Map() }; this.channels = { fetch: async id => (id === NEWS ? channel : null) }; }
     once(e, f) { handlers[e] = f; } on(e, f) { handlers[e] = f; } async login() {} }
 };
 const orig = Module._load;
@@ -74,7 +74,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   require("./index.js");
   await sleep(200);
-  assert.deepEqual(registered.sort(), ["menu", "test_announcement", "update"].sort(), "commands registered, no duplicates");
+  assert.deepEqual(registered.sort(), ["help", "menu", "update", "news", "panel", "setuppanel", "assistant-application", "media-application", "blacklist"].sort(), "current commands registered exactly once; removed test-announcement stays absent");
 
   // channel + reviewer role config
   const cfgFile = path.join(process.env.BOT_DATA_DIR, "config.json");
