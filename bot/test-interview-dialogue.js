@@ -4,10 +4,10 @@ const assert = require("node:assert/strict");
 const { captureAnswerWithRetries, isRepeatQuestionRequest } = require("./interview-dialogue");
 
 async function run() {
-  for (const phrase of ["Я не понял вопроса, повторите пожалуйста.", "Повторите вопрос.", "Можно повторить?", "Не расслышал вопрос.", "Я не поняла, повторите ещё раз."]) {
+  for (const phrase of ["Я не понял вопроса, повторите пожалуйста.", "Повторите вопрос.", "Можно повторить?", "Не расслышал вопрос.", "Я не поняла, повторите ещё раз.", "Я не понял.", "Не понял, что вы спросили.", "Не расслышал.", "Можете повторить вопрос?", "Повторите ещё раз, пожалуйста."]) {
     assert.equal(isRepeatQuestionRequest(phrase), true, "must detect repeat request: " + phrase);
   }
-  for (const phrase of ["Я понял вопрос.", "Повторю свой ответ.", "Не знаю ответа."]) {
+  for (const phrase of ["Я понял вопрос.", "Повторю свой ответ.", "Не знаю ответа.", "Я не понял ответ.", "Повторю свой ответ ещё раз."]) {
     assert.equal(isRepeatQuestionRequest(phrase), false, "must not treat an answer as a repeat request: " + phrase);
   }
 
