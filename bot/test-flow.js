@@ -58,6 +58,11 @@ global.fetch = async (url, o = {}) => {
   throw new Error("unexpected fetch " + u);
 };
 
+// Start with the existing historical release marked as seen. This mirrors
+// a bot that has already completed its initial release scan before the test.
+const cfgFile = path.join(process.env.BOT_DATA_DIR, "config.json");
+fs.writeFileSync(cfgFile, JSON.stringify({ channelId: null, reviewerRoleIds: [], releasesInitialised: true, seenReleaseIds: [1] }));
+
 // ---- helpers
 const fake = (userId, extra = {}) => {
   const i = { user: { id: userId }, inGuild: () => true, guildId: "g", member: { roles: userId === REVIEWER ? [ROLE] : [] }, replied: false, deferred: false,
@@ -77,10 +82,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sleep(200);
   assert.deepEqual(registered.sort(), ["help", "menu", "update", "news", "panel", "setuppanel", "assistant-application", "media-application", "blacklist"].sort(), "current commands registered exactly once; removed test-announcement stays absent");
 
-  // channel + reviewer role config
-  const cfgFile = path.join(process.env.BOT_DATA_DIR, "config.json");
-  fs.writeFileSync(cfgFile, JSON.stringify({ channelId: NEWS, reviewerRoleIds: [ROLE], releasesInitialised: true, seenReleaseIds: [1] }));
-  // the module caches config in memory: set via the settings handlers
+  // channel + reviewer role config is applied through the real interaction handlers
   const ch = fake(OWNER, { isChannelSelectMenu: () => true, customId: "settings:channel", values: [NEWS] }); await fire(ch);
   const rl = fake(OWNER, { isRoleSelectMenu: () => true, customId: "settings:roles", values: [ROLE] }); await fire(rl);
   const bad = fake(STRANGER, { isChannelSelectMenu: () => true, customId: "settings:channel", values: ["evil"] }); await fire(bad);
