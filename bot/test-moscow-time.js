@@ -13,6 +13,8 @@ assert.equal(time.toMoscow(time.localDateTimeToUtc("2027-07-03", "18:00", "Europ
 // Other zones are independently converted.
 assert.equal(time.toMoscow(time.localDateTimeToUtc("2027-01-03", "18:00", "Asia/Almaty")), "03.01.2027 16:00 МСК");
 assert.equal(time.toMoscow(time.localDateTimeToUtc("2027-01-03", "18:00", "Europe/Istanbul")), "03.01.2027 18:00 МСК");
+assert.equal(time.toMoscow(time.localDateTimeToUtc("2027-01-03", "18:00", "Hannover, Germany")), "03.01.2027 20:00 МСК");
+assert.equal(time.resolveTimeZone("Astana"), "Asia/Almaty");
 
 // Invalid dates/zones and DST gap/overlap are rejected instead of silently shifting.
 assert.throws(() => time.localDateTimeToUtc("2027-02-30", "18:00", "Europe/Berlin"), /несуществующая календарная дата/u);
