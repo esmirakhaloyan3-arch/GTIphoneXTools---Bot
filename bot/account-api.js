@@ -221,6 +221,9 @@ const server = http.createServer(async (req, res) => {
           return send(res, 401, { error: "Регистрационный пароль не совпадает с Railway для выбранной роли." });
         }
       }
+      if (access.role === "creator" && db.users.some(existing => existing.role === "creator")) {
+        return send(res, 409, { error: "Единственный аккаунт Создателя уже создан. Используй вход в существующий аккаунт." });
+      }
       const nickname = String(body.nickname || "").trim();
       const login = normalizeLogin(body.login);
       const newPassword = String(body.newPassword || "");
