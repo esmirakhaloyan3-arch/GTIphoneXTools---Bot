@@ -88,8 +88,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // /menu works for everyone, /update only for owner
   assert.ok((await fire(cmd(STRANGER, "menu"))).out.length === 1);
-  assert.match(text(await fire(cmd(STRANGER, "update"))), /только создателю/i);
-  assert.match(text(await fire(cmd(REVIEWER, "update"))), /только создателю/);
+  assert.match(text(await fire(cmd(STRANGER, "update"))), /только создателю/ii);
+  assert.match(text(await fire(cmd(REVIEWER, "update"))), /только создателю/i);
 
   // /update by owner: compare → dispatch → run success → release found → request queued
   const up = await fire(cmd(OWNER, "update"));
