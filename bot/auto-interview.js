@@ -980,9 +980,21 @@ async function handleMessage(message) {
     await message.reply("Сейчас автоматический обзвон выключен. Попросите Создателя включить его.");
     return true;
   }
-  // Resolve approval from the recruitment source of truth first. Do not rely on
-  // a possibly stale/missing Auto Interview cache entry: manual approvals for
-  // Assistant and Media are stored with their own application kind and thread ID.
+  // Only members who currently hold the configured candidate role may request
+  // an early interview. The role is granted on both manual Assistant/Media
+  // approval and automatic recruitment approval.
+  const candidateRoleId = state.settings.candidateRoleId;
+  if (!candidateRoleId) {
+    await message.reply("Роль кандидата для обзвона ещё не настроена. Сообщите Создателю.");
+    return true;
+  }
+  const member = await message.guild.members.fetch(message.author.id).catch(() => null);
+  if (!member || !member.roles.cache.has(candidateRoleId)) {
+    await message.reply("Досрочный обзвон доступен только участникам с ролью <@&" + candidateRoleId + ">.");
+    return true;
+  }
+  // Search every saved approved record (including completed/archived applications)
+  // and select the newest valid Assistant or Media approval for this user.
   const approvedRows = recruitment.getApprovedInterviewCandidates()
     .filter(row => row.userId === message.author.id && row.guildId === message.guild.id);
   const approvedApplication = stateApi.selectLatestApprovedApplication(approvedRows);
