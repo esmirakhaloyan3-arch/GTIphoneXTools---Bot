@@ -149,7 +149,7 @@ async function generateFishSpeechPcm(text, apiKey = process.env.FISH_AUDIO_API_K
         "Content-Type": "application/json",
         model
       },
-      body: JSON.stringify({ text: spokenText, format: "wav", sample_rate: 48000, language: "ru" }),
+      body: JSON.stringify({ text: spokenText, format: "wav", sample_rate: 44100, language: "ru" }),
       signal: AbortSignal.timeout(60000)
     });
   } catch (error) {
