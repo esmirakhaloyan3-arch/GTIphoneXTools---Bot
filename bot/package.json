@@ -6,9 +6,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node --check index.js && node --check applications.js && node --check recruitment.js && node --check role-panel.js && node --check auto-interview.js && node --check interview-dialogue.js && node --check interview-voice.js && node --check interview-state.js && node test-commands.js && node test-updates.js && node test-recruitment.js && node test-interview-questions.js && node test-interview-state.js && node test-interview-voice.js && node test-interview-dialogue.js",
+    "test": "node --check index.js && node --check account-api.js && node --check test-account-api.js && node --check test-flow.js && node test-account-api.js && node --check applications.js && node --check recruitment.js && node --check role-panel.js && node --check auto-interview.js && node --check interview-dialogue.js && node --check interview-voice.js && node --check interview-state.js && node --check local-speech.js && node --check test-interview-channel.js && node test-commands.js && node test-updates.js && node test-recruitment.js && node test-interview-questions.js && node test-interview-state.js && node test-interview-voice.js && node test-interview-dialogue.js && node test-interview-channel.js && node test-local-speech.js && node test-flow.js",
     "test:recruitment": "node test-recruitment.js",
-    "test:interview": "node test-interview-questions.js && node test-interview-state.js && node test-interview-voice.js && node test-interview-dialogue.js"
+    "test:interview": "node test-interview-questions.js && node test-interview-state.js && node test-interview-voice.js && node test-interview-dialogue.js && node test-interview-channel.js && node test-local-speech.js"
   },
   "engines": {
     "node": ">=22.12.0"

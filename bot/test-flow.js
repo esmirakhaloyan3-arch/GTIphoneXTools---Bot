@@ -15,9 +15,10 @@ process.env.PORT = "0";
 
 // ---- discord.js stub
 let registered = null; const handlers = {}; const sent = [];
+const emit = async (event, ...args) => { for (const handler of handlers[event] || []) await handler(...args); };
 const chain = () => new Proxy(function () {}, { get: (t, k) => k === "toJSON" ? () => ({}) : chain(), apply: () => chain() });
 class Cmd { setName(n) { this.n = n; return this; } toJSON() { return { name: this.n }; } }
-for (const k of ["setDescription", "addIntegerOption", "addBooleanOption"]) Cmd.prototype[k] = function () { return this; };
+for (const k of ["setDescription", "addIntegerOption", "addBooleanOption", "addStringOption", "addChannelOption"]) Cmd.prototype[k] = function () { return this; };
 const channel = { isTextBased: () => true, guild: {}, send: async m => { sent.push(m); return { id: "m" }; }, messages: { fetch: async () => null } };
 const stub = {
   ActionRowBuilder: class { constructor() { this.components = []; } addComponents(...c) { this.components.push(...c); return this; } },
@@ -26,11 +27,11 @@ const stub = {
   ModalBuilder: class { constructor() { return chain(); } }, TextInputBuilder: class { constructor() { return chain(); } },
   ChannelSelectMenuBuilder: class { constructor() { return chain(); } }, RoleSelectMenuBuilder: class { constructor() { return chain(); } },
   ButtonStyle: new Proxy({}, { get: () => 1 }), ChannelType: { GuildText: 0 }, TextInputStyle: { Short: 1, Paragraph: 2 },
-  GatewayIntentBits: { Guilds: 1 }, PermissionsBitField: {}, Routes: { applicationCommands: () => "/cmds" },
+  GatewayIntentBits: { Guilds: 1, DirectMessages: 2, GuildMessages: 4, GuildVoiceStates: 8 }, Partials: { Channel: 1 }, PermissionsBitField: {}, Routes: { applicationCommands: () => "/cmds" },
   SlashCommandBuilder: Cmd,
   REST: class { setToken() { return this; } async put(_r, { body }) { registered = body.map(c => c.name); } },
-  Client: class { constructor() { this.user = { tag: "bot#1" }; this.channels = { fetch: async id => (id === NEWS ? channel : null) }; }
-    once(e, f) { handlers[e] = f; } on(e, f) { handlers[e] = f; } async login() {} }
+  Client: class { constructor() { this.user = { id: "bot-id", tag: "bot#1" }; this.guilds = { cache: new Map() }; this.channels = { fetch: async id => (id === NEWS ? channel : null) }; }
+    once(e, f) { (handlers[e] ||= []).push(f); } on(e, f) { (handlers[e] ||= []).push(f); } off(e, f) { handlers[e] = (handlers[e] || []).filter(handler => handler !== f); return this; } async login() { await emit("ready"); } }
 };
 const orig = Module._load;
 Module._load = function (req, ...rest) {
@@ -57,10 +58,15 @@ global.fetch = async (url, o = {}) => {
   throw new Error("unexpected fetch " + u);
 };
 
+// Start with the existing historical release marked as seen. This mirrors
+// a bot that has already completed its initial release scan before the test.
+const cfgFile = path.join(process.env.BOT_DATA_DIR, "config.json");
+fs.writeFileSync(cfgFile, JSON.stringify({ channelId: null, reviewerRoleIds: [], releasesInitialised: true, seenReleaseIds: [1] }));
+
 // ---- helpers
 const fake = (userId, extra = {}) => {
   const i = { user: { id: userId }, inGuild: () => true, guildId: "g", member: { roles: userId === REVIEWER ? [ROLE] : [] }, replied: false, deferred: false,
-    out: [], isRepliable: () => true, isChatInputCommand: () => false, isButton: () => false, isChannelSelectMenu: () => false, isRoleSelectMenu: () => false, isModalSubmit: () => false, ...extra };
+    out: [], isRepliable: () => true, isChatInputCommand: () => false, isButton: () => false, isChannelSelectMenu: () => false, isRoleSelectMenu: () => false, isStringSelectMenu: () => false, isUserSelectMenu: () => false, isModalSubmit: () => false, ...extra };
   for (const m of ["reply", "update", "editReply"]) i[m] = async p => { i.out.push(p); i.replied = true; };
   i.deferReply = async () => { i.deferred = true; };
   return i;
@@ -68,18 +74,15 @@ const fake = (userId, extra = {}) => {
 const cmd = (user, name, opts = {}) => fake(user, { isChatInputCommand: () => true, commandName: name, options: { getBoolean: k => opts[k] || false, getInteger: () => 1 } });
 const btn = (user, customId) => fake(user, { isButton: () => true, customId });
 const text = i => i.out.map(o => typeof o === "string" ? o : o.content || "").join("\n");
-const fire = async i => { await handlers.interactionCreate(i); return i; };
+const fire = async i => { await emit("interactionCreate", i); return i; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
   require("./index.js");
   await sleep(200);
-  assert.deepEqual(registered.sort(), ["menu", "test_announcement", "update"].sort(), "commands registered, no duplicates");
+  assert.deepEqual(registered.sort(), ["help", "menu", "update", "news", "panel", "setuppanel", "assistant-application", "media-application", "blacklist"].sort(), "current commands registered exactly once; removed test-announcement stays absent");
 
-  // channel + reviewer role config
-  const cfgFile = path.join(process.env.BOT_DATA_DIR, "config.json");
-  fs.writeFileSync(cfgFile, JSON.stringify({ channelId: NEWS, reviewerRoleIds: [ROLE], releasesInitialised: true, seenReleaseIds: [1] }));
-  // the module caches config in memory: set via the settings handlers
+  // channel + reviewer role config is applied through the real interaction handlers
   const ch = fake(OWNER, { isChannelSelectMenu: () => true, customId: "settings:channel", values: [NEWS] }); await fire(ch);
   const rl = fake(OWNER, { isRoleSelectMenu: () => true, customId: "settings:roles", values: [ROLE] }); await fire(rl);
   const bad = fake(STRANGER, { isChannelSelectMenu: () => true, customId: "settings:channel", values: ["evil"] }); await fire(bad);
@@ -87,8 +90,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // /menu works for everyone, /update only for owner
   assert.ok((await fire(cmd(STRANGER, "menu"))).out.length === 1);
-  assert.match(text(await fire(cmd(STRANGER, "update"))), /только создателю/);
-  assert.match(text(await fire(cmd(REVIEWER, "update"))), /только создателю/);
+  assert.match(text(await fire(cmd(STRANGER, "update"))), /только создателю/i);
+  assert.match(text(await fire(cmd(REVIEWER, "update"))), /только создателю/i);
 
   // /update by owner: compare → dispatch → run success → release found → request queued
   const up = await fire(cmd(OWNER, "update"));
@@ -118,18 +121,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   assert.deepEqual(sent[0].allowedMentions.parse, []);
 
   // poller (ready) must not re-queue or re-publish the approved release
-  await handlers.ready(); await sleep(300);
+  await emit("ready"); await sleep(300);
   assert.match(text(await fire(btn(OWNER, "menu:bot-requests"))), /нет новых заявок/);
 
   // new release → auto-queued without /update, reject path publishes nothing
   state.releases = [R(501, "build-501"), R(500, "build-500")];
-  await handlers.ready(); await sleep(300);
+  await emit("ready"); await sleep(300);
   const v2 = await fire(btn(OWNER, "menu:bot-requests"));
   assert.match(text(v2), /build-501/);
   const id2 = v2.out[0].components[0].components[2].d.id.split(":")[2];
   assert.match(text(await fire(btn(REVIEWER, `review:reject:${id2}`))), /отклонено/);
   assert.equal(sent.length, 1);
-  await handlers.ready(); await sleep(300);
+  await emit("ready"); await sleep(300);
   assert.match(text(await fire(btn(OWNER, "menu:bot-requests"))), /нет новых заявок/, "rejected release is not re-queued");
 
   const sha = JSON.parse(fs.readFileSync(path.join(process.env.BOT_DATA_DIR, "pending.json"), "utf8"));

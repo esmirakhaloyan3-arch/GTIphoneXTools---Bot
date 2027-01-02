@@ -7,6 +7,7 @@ const stateApi = require("./interview-state");
 const questions = require("./interview-questions");
 const { createVoiceService } = require("./interview-voice");
 const { captureAnswerWithRetries } = require("./interview-dialogue");
+const localSpeech = require("./local-speech");
 const recruitment = require("./recruitment");
 
 const OWNER_ID = process.env.BOT_OWNER_ID || "1424314972795830282";
@@ -35,18 +36,12 @@ async function notifyOwner(content) {
   }
 }
 
+// Runtime diagnostics stay in Railway logs only. Never post per-candidate,
+// per-question, transcription, or queue progress into the Discord journal.
 async function logSystem(message) {
   const text = "[Auto Interview] " + String(message || "").slice(0, 1800);
   try { console.info(text); } catch (error) {
     try { console.error("Auto Interview console logging failed:", error?.message || error); } catch {}
-  }
-  try {
-    if (!state.settings.systemLogTextChannelId || !clientRef?.channels) throw new Error("Системный текстовый канал не настроен.");
-    const channel = await clientRef.channels.fetch(state.settings.systemLogTextChannelId);
-    if (!channel?.isTextBased()) throw new Error("Системный журнал недоступен или выбран канал неподходящего типа.");
-    await channel.send({ content: text, allowedMentions: { parse: [] } });
-  } catch (error) {
-    console.error("Auto Interview system log delivery failed:", error.message || error);
   }
 }
 
@@ -66,8 +61,8 @@ function panel() {
     "**Следующий цикл:** " + (state.cycle.nextAt ? "<t:" + Math.floor(Date.parse(state.cycle.nextAt) / 1000) + ":F>" : "после завершения текущего цикла"),
     "**Текущий статус:** " + state.cycle.status + (state.cycle.stopReason ? " — " + state.cycle.stopReason : ""),
     "",
-    "15 вопросов по роли кандидата. ИИ оценивает ответы от 0 до 15, порог 8,5. Окончательное решение принимает только руководство.",
-    "Перед ответами бот запрашивает согласие на отправку голоса в OpenAI для распознавания и ИИ-оценки. Аудиофайлы на сервере не сохраняются."
+    "15 вопросов по роли кандидата. Локальная оценка по критериям: 0–15 баллов, порог 8,5. Окончательное решение принимает только руководство.",
+    "Перед ответами бот запрашивает согласие на локальную обработку голоса на сервере XenoCore | HQ. Аудио временно обрабатывается для распознавания и удаляется; текст ответов сохраняется в закрытом отчёте для руководства."
   ];
   return {
     embeds: [new EmbedBuilder().setColor(0xD4AF37).setTitle("🤖 XenoCore Auto Interview").setDescription(lines.join("\n"))],
@@ -146,7 +141,7 @@ function rolePanel() {
 
 async function preflight(guild) {
   const s = state.settings;
-  if (!process.env.OPENAI_API_KEY) throw new Error("В Railway не настроена переменная OPENAI_API_KEY.");
+  await localSpeech.assertLocalSpeechReady();
   if (!stateApi.hasRequiredSettings(s)) throw new Error("Не настроены все каналы и роли Auto Interview, включая отдельный текстовый системный журнал.");
   if (recruitment.getInterviewSettings().roleId !== s.candidateRoleId) throw new Error("Роль «Кандидат на собеседование» должна совпадать с ролью обзвона в настройках «Автоматический набор».");
   const ids = [s.waitingVoiceChannelId, s.interviewVoiceChannelId, s.resultVoiceChannelId, s.resultsTextChannelId, s.notificationsTextChannelId, s.systemLogTextChannelId];
@@ -240,6 +235,16 @@ async function syncCandidates(candidateUserIds = []) {
   const ambiguous = {};
   const notices = [];
   for (const [userId, rows] of groups) {
+    const row = rows[0];
+    const guild = row?.guildId ? await clientRef.guilds.fetch(row.guildId).catch(() => null) : null;
+    const member = guild ? await guild.members.fetch(userId).catch(() => null) : null;
+    const candidateRoleId = state.settings.candidateRoleId;
+    const hasCandidateRole = Boolean(member && candidateRoleId && member.roles.cache.has(candidateRoleId));
+    if (!hasCandidateRole) {
+      const current = state.candidates[userId];
+      if (current && ["queued", "absent"].includes(current.status)) current.status = "awaiting_role";
+      continue;
+    }
     if (rows.length > 1 || !["assistant", "media"].includes(rows[0].kind)) {
       const ids = rows.map(x => x.applicationId).sort();
       ambiguous[userId] = ids;
@@ -248,7 +253,6 @@ async function syncCandidates(candidateUserIds = []) {
       if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0].guildId, ids, unresolvedRole: rows.length === 1 });
       continue;
     }
-    const row = rows[0];
     const current = state.candidates[userId];
     if (current?.status === "needs_review" && current.applicationId === row.applicationId) current.status = "queued";
     if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing"].includes(current?.status)) {
@@ -333,7 +337,7 @@ function reportEmbeds(result) {
   const recommendation = String(result.assessment.recommendation || (result.assessment.passedThreshold ? "Порог достигнут; можно рассмотреть заявку." : "Рекомендуется дополнительная проверка.")).slice(0, 800);
   const header = new EmbedBuilder().setColor(result.assessment.passedThreshold ? 0x2ECC71 : 0xE67E22)
     .setTitle("🤖 Auto Interview — " + result.assessment.label)
-    .setDescription("**Кандидат:** <@" + result.userId + "> (" + result.userId + ")\n**Заявление:** https://discord.com/channels/" + result.guildId + "/" + result.applicationId + "\n**Результат:** " + result.assessment.total + "/15\n**Порог:** 8,5/15 — " + (result.assessment.passedThreshold ? "достигнут" : "не достигнут") + "\n**Рекомендация ИИ:** " + recommendation + "\n\nРешение принимает только руководство.")
+    .setDescription("**Кандидат:** <@" + result.userId + "> (" + result.userId + ")\n**Заявление:** https://discord.com/channels/" + result.guildId + "/" + result.applicationId + "\n**Результат:** " + result.assessment.total + "/15\n**Порог:** 8,5/15 — " + (result.assessment.passedThreshold ? "достигнут" : "не достигнут") + "\n**Рекомендация системы:** " + recommendation + "\n\nРешение принимает только руководство.")
     .addFields({ name: "Имя кандидата", value: String(result.candidateName || "Без имени").slice(0, 100) });
   const details = [];
   let fields = [], chars = 0;
@@ -426,7 +430,7 @@ async function sendConsentPrompt(candidate) {
   try {
     const user = await clientRef.users.fetch(candidate.userId);
     await user.send({
-      content: "🔐 Перед собеседованием подтвердите согласие. Голосовые ответы будут отправлены в OpenAI для распознавания; текст ответов сохранится в закрытом отчёте для руководства. Исходные аудиофайлы бот не сохраняет. Вы можете отказаться.",
+      content: "🔐 Перед собеседованием подтвердите согласие. Голосовые ответы будут обработаны локально на сервере XenoCore | HQ для распознавания. Временный аудиофайл удаляется после обработки; текст ответов сохранится в закрытом отчёте для руководства. Вы можете отказаться.",
       components: [new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId("interview:consent:yes:" + candidate.userId).setLabel("Согласен").setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId("interview:consent:no:" + candidate.userId).setLabel("Не согласен").setStyle(ButtonStyle.Danger),
@@ -450,29 +454,49 @@ async function waitForConsent(candidate) {
   return "timeout";
 }
 
-function waitForVoiceChannel(guild, userId, channelId, timeoutMs = 5000) {
+function waitForVoiceChannel(guild, userId, channelId, timeoutMs = 5000, client = clientRef) {
+  if (!client?.on || !client?.off) return Promise.reject(new Error("Discord voice-state events are unavailable."));
   const cachedMember = guild.members.cache.get(userId);
   if (cachedMember?.voice.channelId === channelId) return Promise.resolve(true);
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer;
     const cleanup = () => {
-      clearTimeout(timer);
-      clientRef.off("voiceStateUpdate", onVoiceStateUpdate);
+      if (timer) clearTimeout(timer);
+      client.off("voiceStateUpdate", onVoiceStateUpdate);
+    };
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve(true);
     };
     const onVoiceStateUpdate = (oldState, newState) => {
       if (newState.guild.id !== guild.id || newState.id !== userId) return;
-      if (newState.channelId === channelId) {
-        cleanup();
-        resolve(true);
-      } else if (!newState.channelId) {
-        cleanup();
-        reject(new Error("Кандидат " + userId + " отключился до подтверждения перемещения."));
-      }
+      if (newState.channelId === channelId) finish();
+      else if (!newState.channelId) finish(new Error("Кандидат " + userId + " отключился до подтверждения перемещения."));
     };
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error("Discord не подтвердил перемещение кандидата " + userId + " в целевой голосовой канал за " + timeoutMs + "ms."));
+    timer = setTimeout(() => {
+      finish(new Error("Discord не подтвердил перемещение кандидата " + userId + " в целевой голосовой канал за " + timeoutMs + "ms."));
     }, timeoutMs);
-    clientRef.on("voiceStateUpdate", onVoiceStateUpdate);
+    // Subscribe before checking REST/cache state: the voiceStateUpdate event
+    // may arrive while setChannel() is resolving, before this waiter is created.
+    client.on("voiceStateUpdate", onVoiceStateUpdate);
+    const latestCachedMember = guild.members.cache.get(userId);
+    if (latestCachedMember?.voice.channelId === channelId) {
+      finish();
+      return;
+    }
+    // A REST refresh closes the remaining race where Discord updated the
+    // member before this listener was attached and the cache is still stale.
+    guild.members.fetch(userId).then(member => {
+      // REST member payloads do not guarantee a current voice state. Only
+      // accept a positive target-channel match; rely on gateway events for
+      // disconnect detection rather than treating an absent cache entry as
+      // proof that the candidate left voice.
+      if (member?.voice.channelId === channelId) finish();
+    }).catch(() => {});
   });
 }
 
@@ -610,7 +634,7 @@ async function interviewCandidate(candidate, channels, voice) {
       ? "Согласие на обработку голосового ответа отклонено."
       : "Согласие на обработку голосового ответа не получено вовремя или личное сообщение недоступно.";
     assessment = { kind: candidate.kind, label: track.label, maxPoints: 15, passThreshold: 8.5, total: 0, passedThreshold: false, details: track.questions.map(q => ({ questionId: q.id, question: q.question, answer: "", points: 0, reason, criteria: q.criteria })), assessmentSource: candidate.consentDeclined ? "consent-declined" : "consent-not-confirmed", recommendation: reason + " Требуется решение руководства." };
-  } else assessment = await questions.evaluateInterviewWithAI(candidate.kind, candidate.answers || {});
+  } else assessment = questions.evaluateInterview(candidate.kind, candidate.answers || {});
   const resultId = crypto.randomUUID();
   const result = { id: resultId, userId: candidate.userId, candidateName: member.displayName, guildId: candidate.guildId, kind: candidate.kind, applicationId: candidate.applicationId, assessment, status: "pending", createdAt: new Date().toISOString(), deliveryPending: true };
   state.results[resultId] = result;
@@ -979,4 +1003,4 @@ function start(client, options = {}) {
   }).catch(error => console.error("Auto Interview settings discovery:", error));
 }
 
-module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, getState: () => state };
+module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, waitForVoiceChannel, getState: () => state };
