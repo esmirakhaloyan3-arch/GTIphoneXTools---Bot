@@ -240,18 +240,27 @@ async function syncCandidates(candidateUserIds = []) {
   const ambiguous = {};
   const notices = [];
   for (const [userId, rows] of groups) {
-    if (rows.length > 1 || !["assistant", "media"].includes(rows[0].kind)) {
-      const ids = rows.map(x => x.applicationId).sort();
+    // A candidate may have multiple approved application threads over time.
+    // Keep one deterministic active interview entry: the most recently approved
+    // valid Assistant/Media application. Older approvals must not block the queue.
+    const validRows = rows.filter(row =>
+      ["assistant", "media"].includes(row.kind) && row.applicationId && row.guildId
+    ).sort((a, b) => {
+      const byDate = Date.parse(b.approvedAt || 0) - Date.parse(a.approvedAt || 0);
+      return byDate || String(b.applicationId).localeCompare(String(a.applicationId));
+    });
+    const row = validRows[0];
+    const current = state.candidates[userId];
+    if (!row) {
+      const ids = rows.map(x => x.applicationId).filter(Boolean).sort();
       ambiguous[userId] = ids;
-      const current = state.candidates[userId];
       if (current && ["queued", "absent", "needs_review"].includes(current.status)) current.status = "needs_review";
-      if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0].guildId, ids, unresolvedRole: rows.length === 1 });
+      if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0]?.guildId, ids, unresolvedRole: true });
       continue;
     }
-    const row = rows[0];
-    const current = state.candidates[userId];
-    if (current?.status === "needs_review" && current.applicationId === row.applicationId) current.status = "queued";
-    if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing"].includes(current?.status)) {
+    // Clear stale ambiguity locks even when the newly selected application differs.
+    if (current?.status === "needs_review") current.status = "queued";
+    if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing", "needs_review"].includes(current?.status)) {
       stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
     }
   }
@@ -296,11 +305,14 @@ async function syncCandidates(candidateUserIds = []) {
       await notificationWarning(candidate, String(error.message || error).slice(0, 400));
     }
   }
-  if (notices.length && state.settings.resultsTextChannelId) {
-    const channel = await clientRef.channels.fetch(state.settings.resultsTextChannelId).catch(() => null);
-    if (channel?.isTextBased()) for (const notice of notices) {
-      await channel.send({ content: "⚠️ Заявление кандидата ID " + notice.userId + (notice.unresolvedRole ? " не содержит подтверждённую роль Assistant или Media." : " имеет несколько одобренных направлений.") + " Автообзвон приостановлен до проверки руководством: " + notice.ids.map(id => "https://discord.com/channels/" + notice.guildId + "/" + id).join(" | "), allowedMentions: { parse: [] } });
-    }
+  if (notices.length) for (const notice of notices) {
+    // Candidate/application diagnostics are private admin information.
+    // Never publish them to the player-visible interview results channel.
+    const details = "⚠️ Auto Interview: не удалось определить подтверждённое направление для кандидата ID " +
+      notice.userId + ". Проверить заявления: " +
+      notice.ids.map(id => "https://discord.com/channels/" + notice.guildId + "/" + id).join(" | ");
+    await notifyOwner(details);
+    await logSystem(details);
   }
 }
 
