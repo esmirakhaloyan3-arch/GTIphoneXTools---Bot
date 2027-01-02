@@ -1026,7 +1026,7 @@ async function handleScheduleMessage(message) {
     id: crypto.randomUUID().replace(/-/gu, "").slice(0, 20),
     userId: message.author.id, guildId: message.guild.id, applicationId: approved.applicationId,
     nickname: parsed.nickname, localDate: parsed.date, localTime: parsed.time,
-    timeZone: parsed.timeZone, utcAt: parsed.utcAt,
+    timeZone: parsed.timeZone, utcAt: parsed.utcAt, offsetMinutesAtSchedule: moscowTime.offsetMinutesAt(parsed.utcAt, parsed.timeZone),
     postponeCount: existing?.postponeCount || 0, status: "scheduled",
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     sourceChannelId: message.channel.id, sourceMessageId: message.id
@@ -1094,7 +1094,7 @@ async function postponeScheduledInterview(interaction, schedule) {
     day.setUTCDate(day.getUTCDate() + 1);
     const nextDate = day.toISOString().slice(0, 10);
     const utc = moscowTime.localDateTimeToUtc(nextDate, schedule.localTime, schedule.timeZone);
-    schedule.localDate = nextDate; schedule.utcAt = utc.toISOString();
+    schedule.localDate = nextDate; schedule.utcAt = utc.toISOString(); schedule.offsetMinutesAtSchedule = moscowTime.offsetMinutesAt(utc, schedule.timeZone);
     schedule.postponeCount = 2; schedule.status = "scheduled"; schedule.updatedAt = new Date().toISOString();
     save();
     await interaction.update({ content: "Сегодня обзвон для вас уже не проводится. Перенёс приглашение на завтра: **" + moscowTime.toMoscow(utc) + "**.", components: [] });
