@@ -126,13 +126,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // new release → auto-queued without /update, reject path publishes nothing
   state.releases = [R(501, "build-501"), R(500, "build-500")];
-  await handlers.ready(); await sleep(300);
+  await emit("ready"); await sleep(300);
   const v2 = await fire(btn(OWNER, "menu:bot-requests"));
   assert.match(text(v2), /build-501/);
   const id2 = v2.out[0].components[0].components[2].d.id.split(":")[2];
   assert.match(text(await fire(btn(REVIEWER, `review:reject:${id2}`))), /отклонено/);
   assert.equal(sent.length, 1);
-  await handlers.ready(); await sleep(300);
+  await emit("ready"); await sleep(300);
   assert.match(text(await fire(btn(OWNER, "menu:bot-requests"))), /нет новых заявок/, "rejected release is not re-queued");
 
   const sha = JSON.parse(fs.readFileSync(path.join(process.env.BOT_DATA_DIR, "pending.json"), "utf8"));
