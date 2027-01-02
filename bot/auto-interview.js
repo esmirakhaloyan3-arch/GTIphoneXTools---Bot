@@ -948,7 +948,9 @@ async function handleVoiceStateUpdate(oldState, newState) {
       await logSystem("Кандидат " + newState.id + " уже покинул канал ожидания; он не потерян и отмечен отсутствующим.");
       return;
     }
-    const acceptedSchedule = state.scheduledInterviews?.[newState.id];\n    if (acceptedSchedule?.status === "accepted") { acceptedSchedule.status = "in_progress"; acceptedSchedule.startedAt = new Date().toISOString(); save(); }\n    await runCycle(guild, channels, { force: true, candidateUserId: newState.id });
+    const acceptedSchedule = state.scheduledInterviews?.[newState.id];
+    if (acceptedSchedule?.status === "accepted") { acceptedSchedule.status = "in_progress"; acceptedSchedule.startedAt = new Date().toISOString(); save(); }
+    await runCycle(guild, channels, { force: true, candidateUserId: newState.id });
   } catch (error) {
     const message = String(error.message || error).slice(0, 700);
     await logSystem("Не удалось начать собеседование кандидата " + newState.id + ": " + message);
