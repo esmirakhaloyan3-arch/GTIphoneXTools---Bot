@@ -235,6 +235,16 @@ async function syncCandidates(candidateUserIds = []) {
   const ambiguous = {};
   const notices = [];
   for (const [userId, rows] of groups) {
+    const row = rows[0];
+    const guild = row?.guildId ? await clientRef.guilds.fetch(row.guildId).catch(() => null) : null;
+    const member = guild ? await guild.members.fetch(userId).catch(() => null) : null;
+    const candidateRoleId = state.settings.candidateRoleId;
+    const hasCandidateRole = Boolean(member && candidateRoleId && member.roles.cache.has(candidateRoleId));
+    if (!hasCandidateRole) {
+      const current = state.candidates[userId];
+      if (current && ["queued", "absent"].includes(current.status)) current.status = "awaiting_role";
+      continue;
+    }
     if (rows.length > 1 || !["assistant", "media"].includes(rows[0].kind)) {
       const ids = rows.map(x => x.applicationId).sort();
       ambiguous[userId] = ids;
@@ -243,7 +253,6 @@ async function syncCandidates(candidateUserIds = []) {
       if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0].guildId, ids, unresolvedRole: rows.length === 1 });
       continue;
     }
-    const row = rows[0];
     const current = state.candidates[userId];
     if (current?.status === "needs_review" && current.applicationId === row.applicationId) current.status = "queued";
     if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing"].includes(current?.status)) {
