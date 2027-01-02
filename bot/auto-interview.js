@@ -38,7 +38,7 @@ async function notifyOwner(content) {
 
 async function logSystem(message) {
   const raw = String(message || "");
-  if (/Получен и сохранён ответ \d+\/15|завершено; результат и ответы сохранены|доставлен в текстовый канал результатов|Цикл завершён\. Состояние очереди сохранено/iu.test(raw)) return;
+  if (/Получен и сохранён ответ \d+\/15|завершено; результат и ответы сохранены|доставлен в текстовый канал результатов|Цикл завершён\. Состояние очереди сохранено|закреплён за текущим собеседованием|перемещён в канал обзвона|Бот подключён к голосовому каналу|Завершающее голосовое сообщение.*воспроизведено|Цикл обзвона запущен/iu.test(raw)) return;
   const text = "[Auto Interview] " + raw.slice(0, 1800);
   try { console.info(text); } catch (error) {
     try { console.error("Auto Interview console logging failed:", error?.message || error); } catch {}
@@ -622,8 +622,14 @@ async function interviewCandidate(candidate, channels, voice) {
     const roleId = candidate.kind === "assistant" ? state.settings.assistantRoleId : state.settings.mediaRoleId;
     const role = roleId && await guild.roles.fetch(roleId).catch(() => null);
     if (role && !role.managed && role.position < (guild.members.me || await guild.members.fetchMe()).roles.highest.position) {
-      await member.roles.add(role.id, "Auto Interview: итоговый балл достиг порога 8,5/15");
-      result.roleAssigned = true;
+      try {
+        await member.roles.add(role.id, "Auto Interview: итоговый балл достиг порога 8,5/15");
+        result.roleAssigned = true;
+      } catch (error) {
+        result.roleAssigned = false;
+        result.roleAssignmentError = String(error.message || error).slice(0, 240);
+        await logSystem("Кандидат " + candidate.userId + " прошёл по баллам, но роль не выдана: " + result.roleAssignmentError);
+      }
     } else {
       result.roleAssigned = false;
       result.roleAssignmentError = "Роль отсутствует или находится выше роли бота.";
@@ -709,7 +715,6 @@ async function runCycle(guild, channels, options = {}) {
       if (outcome.absent && !outcome.disconnected) absent.push(userId);
     }
     if (absent.length && state.settings.enabled) {
-      await channels.reports.send({ content: "⏳ Кандидаты, которых не удалось вызвать в этом цикле: " + absent.join(", ") + ". Им отправлено личное сообщение с подтверждением посещения на 5 минут.", allowedMentions: { parse: [] } });
       await Promise.all(absent.map(sendAbsentPrompt));
       for (let waited = 0; waited < 300000 && state.settings.enabled && !Object.values(state.candidates).some(candidate => candidate.status === "queued"); waited += 1000) await new Promise(resolve => setTimeout(resolve, 1000));
       for (const userId of absent) {
