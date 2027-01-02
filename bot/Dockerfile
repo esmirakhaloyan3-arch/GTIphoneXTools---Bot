@@ -1,7 +1,7 @@
 # Build the CPU-only Whisper CLI separately so build tools do not ship in runtime.
 FROM node:22-bookworm AS whisper-build
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake build-essential && rm -rf /var/lib/apt/lists/*
-RUN git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /src/whisper.cpp \
+RUN git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp.git /src/whisper.cpp \
  && cmake -S /src/whisper.cpp -B /src/whisper.cpp/build \
       -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_STATIC=ON \
  && cmake --build /src/whisper.cpp/build --config Release --parallel 2 --target whisper-cli
