@@ -232,7 +232,7 @@ async function discoverExistingSettings() {
   const topMatches = matches.filter(item => item.score === maxScore);
   if (topMatches.length !== 1) return false;
   const { found } = topMatches[0];
-  for (const key of ["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId", "candidateRoleId", "assistantRoleId", "mediaRoleId"]) {
+  for (const key of ["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId", "scheduleTextChannelId", "candidateRoleId", "assistantRoleId", "mediaRoleId"]) {
     if (!state.settings[key] && found[key]) { state.settings[key] = found[key]; changed = true; }
   }
   if (changed) save();
