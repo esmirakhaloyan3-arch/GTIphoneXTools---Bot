@@ -263,7 +263,9 @@ async function syncCandidates(candidateUserIds = []) {
     if (current?.status === "interviewing" || current?.status === "awaiting_decision") continue;
     const needsEnqueue = candidatesToQueue.has(userId) ||
       ["queued", "absent", "needs_review"].includes(current?.status);
-    if (needsEnqueue && current?.applicationId !== row.applicationId) {
+    if (needsEnqueue && current?.applicationId === row.applicationId && current.status === "needs_review") {
+      current.status = "queued";
+    } else if (needsEnqueue && current?.applicationId !== row.applicationId) {
       // Replace stale pending entries only; preserve cooldown and attempt history.
       if (current) current.status = "rejected";
     }
