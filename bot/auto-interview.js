@@ -977,7 +977,7 @@ async function handleVoiceStateUpdate(oldState, newState) {
 }
 
 async function handleMessage(message) {
-  if (!message || message.author?.bot || !message.guild || !message.mentions?.users?.has(clientRef?.user?.id)) return false;
+  if (!message || message.author?.bot || !message.guild) return false;
   const content = String(message.content || "").toLocaleLowerCase("ru-RU");
   if (!content.includes("обзвон") || !/(сейчас|прямо сейчас|можешь|можно|проведи|срочно|раньше)/u.test(content)) return false;
   if (!state.settings.enabled) {
