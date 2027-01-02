@@ -27,7 +27,7 @@ function formatMskOffset(deltaMinutes) {
   const absolute = Math.abs(delta);
   const hours = Math.floor(absolute / 60);
   const minutes = absolute % 60;
-  const amount = minutes ? hours + "." + String(minutes).padStart(2, "0") : String(hours);
+  const amount = minutes ? String(Number((absolute / 60).toFixed(4))) : String(hours);
   return sign + amount + " МСК";
 }
 
