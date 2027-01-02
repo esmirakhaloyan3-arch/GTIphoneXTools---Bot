@@ -1,5 +1,8 @@
 name: Auto Interview CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:
