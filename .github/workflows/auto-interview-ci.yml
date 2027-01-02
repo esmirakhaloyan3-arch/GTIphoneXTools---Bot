@@ -14,9 +14,6 @@ on:
       - "bot/**"
       - ".github/workflows/auto-interview-ci.yml"
 
-permissions:
-  contents: write
-
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -29,9 +26,6 @@ jobs:
           node-version: 22.12.0
           cache: npm
           cache-dependency-path: bot/package-lock.json
-      - name: Refresh package lock
-        working-directory: bot
-        run: npm install --package-lock-only --ignore-scripts
       - name: Install dependencies
         working-directory: bot
         run: npm ci
@@ -80,15 +74,3 @@ jobs:
           transcript_chars=$(wc -m < /tmp/xenocore-transcript.txt)
           printf 'Local speech round-trip passed; transcript characters: %s\n' "$transcript_chars"
           CONTAINER_SCRIPT
-      - name: Commit generated lockfile
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-        run: |
-          if git diff --quiet -- bot/package-lock.json; then
-            echo "package-lock.json is already current"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add bot/package-lock.json
-            git commit -m "chore(bot): refresh auto-interview dependencies lockfile"
-            git push
-          fi
