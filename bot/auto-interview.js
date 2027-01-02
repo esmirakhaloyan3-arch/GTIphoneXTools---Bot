@@ -4,6 +4,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, RoleSelectMenuBuilder, ChannelType, EmbedBuilder } = require("discord.js");
 const stateApi = require("./interview-state");
+const moscowTime = require("./moscow-time");
 const questions = require("./interview-questions");
 const { createVoiceService } = require("./interview-voice");
 const { captureAnswerWithRetries } = require("./interview-dialogue");
@@ -63,7 +64,7 @@ function panel() {
     "**Роль кандидата:** " + (s.candidateRoleId ? "<@&" + s.candidateRoleId + ">" : "не настроена"),
     "**Assistant:** " + (s.assistantRoleId ? "<@&" + s.assistantRoleId + ">" : "не настроена"),
     "**Media:** " + (s.mediaRoleId ? "<@&" + s.mediaRoleId + ">" : "не настроена"),
-    "**Следующий цикл:** " + (state.cycle.nextAt ? "<t:" + Math.floor(Date.parse(state.cycle.nextAt) / 1000) + ":F>" : "после завершения текущего цикла"),
+    "**Следующий цикл:** " + (state.cycle.nextAt ? moscowTime.toMoscow(state.cycle.nextAt) : "после завершения текущего цикла"),
     "**Текущий статус:** " + state.cycle.status + (state.cycle.stopReason ? " — " + state.cycle.stopReason : ""),
     "",
     "15 вопросов по роли кандидата. ИИ оценивает ответы от 0 до 15, порог 8,5. Окончательное решение принимает только руководство.",
