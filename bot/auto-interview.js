@@ -248,28 +248,16 @@ async function syncCandidates(candidateUserIds = []) {
     // A candidate may have multiple approved application threads over time.
     // Keep one deterministic active interview entry: the most recently approved
     // valid Assistant/Media application. Older approvals must not block the queue.
-    const row = stateApi.selectLatestApprovedApplication(rows);
-    const current = state.candidates[userId];
+    const reconciliation = stateApi.reconcileApprovedCandidate(state, rows, { forceQueue: candidatesToQueue.has(userId) });
+    const row = reconciliation.row;
     if (!row) {
       const ids = rows.map(x => x.applicationId).filter(Boolean).sort();
       ambiguous[userId] = ids;
-      if (current && ["queued", "absent", "needs_review"].includes(current.status)) current.status = "needs_review";
       if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0]?.guildId, ids, unresolvedRole: true });
       continue;
     }
-    // Never replace a candidate in the middle of a live interview or review.
-    if (current?.status === "interviewing" || current?.status === "awaiting_decision") continue;
-    const needsEnqueue = candidatesToQueue.has(userId) ||
-      ["queued", "absent", "needs_review"].includes(current?.status);
-    if (needsEnqueue && current?.applicationId === row.applicationId && current.status === "needs_review") {
-      current.status = "queued";
-    } else if (needsEnqueue && current?.applicationId !== row.applicationId) {
-      // Replace stale pending entries only; preserve cooldown and attempt history.
-      if (current) current.status = "rejected";
-    }
-    if (needsEnqueue) {
-      stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
-    }
+    // Active interviews and pending leadership decisions are never replaced. A newly
+    // approved application is reconciled on the next scheduler tick after they finish.
   }
   state.ambiguousApplications = ambiguous;
   save();
