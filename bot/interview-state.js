@@ -101,7 +101,6 @@ function enqueueCandidate(state, { userId, guildId, kind, applicationId, now = D
   const old = state.candidates[userId];
   if (old && old.applicationId === applicationId) return { added: false, candidate: old };
   if (old && ["queued", "absent", "interviewing", "awaiting_decision", "needs_review"].includes(old.status)) return { added: false, reason: "another-application-pending", candidate: old };
-  if (old?.lastInterviewAt && now - Date.parse(old.lastInterviewAt) < 3 * 86400000) return { added: false, reason: "cooldown", candidate: old };
   const candidate = { userId, guildId, kind, applicationId, status: "queued", queuedAt: new Date(now).toISOString(), answers: {}, questionIndex: 0, attempts: (old?.attempts || 0) + 1, lastInterviewAt: old?.lastInterviewAt || null, resultId: null };
   state.candidates[userId] = candidate;
   return { added: true, candidate };
@@ -180,7 +179,6 @@ function decideResult(state, resultId, decision, reviewerId, now = Date.now()) {
   if (!result || result.status !== "pending") return { ok: false, reason: "already-decided-or-missing" };
   const c = state.candidates[result.userId];
   if (!c || c.resultId !== resultId || c.kind !== result.kind) return { ok: false, reason: "candidate-role-mismatch" };
-  if (decision === "reinterview" && c.lastInterviewAt && now - Date.parse(c.lastInterviewAt) < 3 * 86400000) return { ok: false, reason: "cooldown" };
   result.status = decision;
   result.reviewedBy = reviewerId;
   result.reviewedAt = new Date(now).toISOString();
