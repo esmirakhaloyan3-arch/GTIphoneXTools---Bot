@@ -30,7 +30,7 @@ const stub = {
   SlashCommandBuilder: Cmd,
   REST: class { setToken() { return this; } async put(_r, { body }) { registered = body.map(c => c.name); } },
   Client: class { constructor() { this.user = { id: "bot-id", tag: "bot#1" }; this.guilds = { cache: new Map() }; this.channels = { fetch: async id => (id === NEWS ? channel : null) }; }
-    once(e, f) { handlers[e] = f; } on(e, f) { handlers[e] = f; } async login() {} }
+    once(e, f) { handlers[e] = f; } on(e, f) { handlers[e] = f; } async login() { if (handlers.ready) await handlers.ready(); } }
 };
 const orig = Module._load;
 Module._load = function (req, ...rest) {
