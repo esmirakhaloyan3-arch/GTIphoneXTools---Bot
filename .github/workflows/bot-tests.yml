@@ -1,0 +1,32 @@
+name: Discord bot tests
+
+on:
+  push:
+    branches:
+      - "fix/private-interview-diagnostics-and-approval-selection"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: bot/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Run complete test suite
+        run: npm test
