@@ -7,6 +7,7 @@ const stateApi = require("./interview-state");
 const questions = require("./interview-questions");
 const { createVoiceService } = require("./interview-voice");
 const { captureAnswerWithRetries } = require("./interview-dialogue");
+const localSpeech = require("./local-speech");
 const recruitment = require("./recruitment");
 
 const OWNER_ID = process.env.BOT_OWNER_ID || "1424314972795830282";
@@ -66,8 +67,8 @@ function panel() {
     "**Следующий цикл:** " + (state.cycle.nextAt ? "<t:" + Math.floor(Date.parse(state.cycle.nextAt) / 1000) + ":F>" : "после завершения текущего цикла"),
     "**Текущий статус:** " + state.cycle.status + (state.cycle.stopReason ? " — " + state.cycle.stopReason : ""),
     "",
-    "15 вопросов по роли кандидата. ИИ оценивает ответы от 0 до 15, порог 8,5. Окончательное решение принимает только руководство.",
-    "Перед ответами бот запрашивает согласие на отправку голоса в OpenAI для распознавания и ИИ-оценки. Аудиофайлы на сервере не сохраняются."
+    "15 вопросов по роли кандидата. Локальная оценка по критериям: 0–15 баллов, порог 8,5. Окончательное решение принимает только руководство.",
+    "Перед ответами бот запрашивает согласие на локальную обработку голоса на сервере XenoCore | HQ. Аудио временно обрабатывается для распознавания и удаляется; текст ответов сохраняется в закрытом отчёте для руководства."
   ];
   return {
     embeds: [new EmbedBuilder().setColor(0xD4AF37).setTitle("🤖 XenoCore Auto Interview").setDescription(lines.join("\n"))],
@@ -146,7 +147,7 @@ function rolePanel() {
 
 async function preflight(guild) {
   const s = state.settings;
-  if (!process.env.OPENAI_API_KEY) throw new Error("В Railway не настроена переменная OPENAI_API_KEY.");
+  await localSpeech.assertLocalSpeechReady();
   if (!stateApi.hasRequiredSettings(s)) throw new Error("Не настроены все каналы и роли Auto Interview, включая отдельный текстовый системный журнал.");
   if (recruitment.getInterviewSettings().roleId !== s.candidateRoleId) throw new Error("Роль «Кандидат на собеседование» должна совпадать с ролью обзвона в настройках «Автоматический набор».");
   const ids = [s.waitingVoiceChannelId, s.interviewVoiceChannelId, s.resultVoiceChannelId, s.resultsTextChannelId, s.notificationsTextChannelId, s.systemLogTextChannelId];
@@ -333,7 +334,7 @@ function reportEmbeds(result) {
   const recommendation = String(result.assessment.recommendation || (result.assessment.passedThreshold ? "Порог достигнут; можно рассмотреть заявку." : "Рекомендуется дополнительная проверка.")).slice(0, 800);
   const header = new EmbedBuilder().setColor(result.assessment.passedThreshold ? 0x2ECC71 : 0xE67E22)
     .setTitle("🤖 Auto Interview — " + result.assessment.label)
-    .setDescription("**Кандидат:** <@" + result.userId + "> (" + result.userId + ")\n**Заявление:** https://discord.com/channels/" + result.guildId + "/" + result.applicationId + "\n**Результат:** " + result.assessment.total + "/15\n**Порог:** 8,5/15 — " + (result.assessment.passedThreshold ? "достигнут" : "не достигнут") + "\n**Рекомендация ИИ:** " + recommendation + "\n\nРешение принимает только руководство.")
+    .setDescription("**Кандидат:** <@" + result.userId + "> (" + result.userId + ")\n**Заявление:** https://discord.com/channels/" + result.guildId + "/" + result.applicationId + "\n**Результат:** " + result.assessment.total + "/15\n**Порог:** 8,5/15 — " + (result.assessment.passedThreshold ? "достигнут" : "не достигнут") + "\n**Рекомендация системы:** " + recommendation + "\n\nРешение принимает только руководство.")
     .addFields({ name: "Имя кандидата", value: String(result.candidateName || "Без имени").slice(0, 100) });
   const details = [];
   let fields = [], chars = 0;
@@ -426,7 +427,7 @@ async function sendConsentPrompt(candidate) {
   try {
     const user = await clientRef.users.fetch(candidate.userId);
     await user.send({
-      content: "🔐 Перед собеседованием подтвердите согласие. Голосовые ответы будут отправлены в OpenAI для распознавания; текст ответов сохранится в закрытом отчёте для руководства. Исходные аудиофайлы бот не сохраняет. Вы можете отказаться.",
+      content: "🔐 Перед собеседованием подтвердите согласие. Голосовые ответы будут обработаны локально на сервере XenoCore | HQ для распознавания. Временный аудиофайл удаляется после обработки; текст ответов сохранится в закрытом отчёте для руководства. Вы можете отказаться.",
       components: [new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId("interview:consent:yes:" + candidate.userId).setLabel("Согласен").setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId("interview:consent:no:" + candidate.userId).setLabel("Не согласен").setStyle(ButtonStyle.Danger),
@@ -610,7 +611,7 @@ async function interviewCandidate(candidate, channels, voice) {
       ? "Согласие на обработку голосового ответа отклонено."
       : "Согласие на обработку голосового ответа не получено вовремя или личное сообщение недоступно.";
     assessment = { kind: candidate.kind, label: track.label, maxPoints: 15, passThreshold: 8.5, total: 0, passedThreshold: false, details: track.questions.map(q => ({ questionId: q.id, question: q.question, answer: "", points: 0, reason, criteria: q.criteria })), assessmentSource: candidate.consentDeclined ? "consent-declined" : "consent-not-confirmed", recommendation: reason + " Требуется решение руководства." };
-  } else assessment = await questions.evaluateInterviewWithAI(candidate.kind, candidate.answers || {});
+  } else assessment = questions.evaluateInterview(candidate.kind, candidate.answers || {});
   const resultId = crypto.randomUUID();
   const result = { id: resultId, userId: candidate.userId, candidateName: member.displayName, guildId: candidate.guildId, kind: candidate.kind, applicationId: candidate.applicationId, assessment, status: "pending", createdAt: new Date().toISOString(), deliveryPending: true };
   state.results[resultId] = result;
