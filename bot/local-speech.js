@@ -112,7 +112,7 @@ async function transcribePcm(pcm, config = getLocalSpeechConfig()) {
     await fs.writeFile(wavPath, wavFromPcm(pcm));
     await runCommand(config.ffmpegCommand, [
       "-hide_banner", "-loglevel", "error", "-y", "-i", wavPath,
-      "-af", "highpass=f=80,lowpass=f=7600,dynaudnorm=f=150:g=15",
+      "-af", "highpass=f=90,lowpass=f=7500,afftdn=nf=-25,dynaudnorm=f=150:g=15:p=0.9",
       "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", enhancedPath
     ], { timeoutMs: 30000, maxOutputBytes: 256 * 1024 });
     const result = await runCommand(config.whisperCommand, [
