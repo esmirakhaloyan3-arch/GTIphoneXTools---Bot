@@ -1027,6 +1027,12 @@ async function handleMessage(message) {
     content: "⏩ <@" + message.author.id + "> запросил досрочный обзвон и ожидает в <#" + state.settings.waitingVoiceChannelId + ">.",
     allowedMentions: { parse: [], users: [message.author.id] }
   }).catch(error => console.error("Manual interview notification failed:", error.message));
+  // If the candidate is already waiting in voice, start immediately instead
+  // of waiting for another voiceStateUpdate event that will never arrive.
+  const member = await message.guild.members.fetch(message.author.id).catch(() => null);
+  if (member?.voice?.channelId === state.settings.waitingVoiceChannelId) {
+    await handleVoiceStateUpdate({ channelId: null, id: message.author.id }, member.voice);
+  }
   return true;
 }
 
