@@ -55,7 +55,7 @@ Required additional Railway variables:
 - `APP_ORIGIN`: the exact public app origin when known (CORS origin).
 - `APP_VERSION`: optional display version.
 
-All passwords are stored as salted scrypt hashes. Session tokens are HMAC-signed and expire after 14 days. Account and promo data are persisted under `BOT_DATA_DIR`. The API refuses requests until `AUTH_SESSION_SECRET` is configured. Do not reuse credentials that were previously posted in chat.
+All passwords are stored as salted scrypt hashes. Session tokens are HMAC-signed and expire after 14 days. Account and promo data are persisted under `BOT_DATA_DIR`. The API refuses requests until `AUTH_SESSION_SECRET` is configured. Do not reuse credentials that were previously posted in chat. Ordinary players self-register without a shared `PLAYER_LOGIN` or `PLAYER_PASSWORD`; only Creator and Developer bootstrap/access credentials are configured through Railway. There is one protected Creator account, and only the Creator can delete Administrator/Developer accounts.
 
 **Important:** this is backend groundwork, not a finished production release. The iOS client still needs to be connected to the public API URL, and the login/registration, creator and developer screens need their client-side workflows. Game nickname existence cannot be verified automatically until the game/platform and a trusted lookup API are identified. The developer status endpoint currently reports basic process/version information, not GitHub Actions logs or full server diagnostics.
 
