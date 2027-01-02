@@ -61,7 +61,7 @@ global.fetch = async (url, o = {}) => {
 // ---- helpers
 const fake = (userId, extra = {}) => {
   const i = { user: { id: userId }, inGuild: () => true, guildId: "g", member: { roles: userId === REVIEWER ? [ROLE] : [] }, replied: false, deferred: false,
-    out: [], isRepliable: () => true, isChatInputCommand: () => false, isButton: () => false, isChannelSelectMenu: () => false, isRoleSelectMenu: () => false, isModalSubmit: () => false, ...extra };
+    out: [], isRepliable: () => true, isChatInputCommand: () => false, isButton: () => false, isChannelSelectMenu: () => false, isRoleSelectMenu: () => false, isStringSelectMenu: () => false, isUserSelectMenu: () => false, isModalSubmit: () => false, ...extra };
   for (const m of ["reply", "update", "editReply"]) i[m] = async p => { i.out.push(p); i.replied = true; };
   i.deferReply = async () => { i.deferred = true; };
   return i;
