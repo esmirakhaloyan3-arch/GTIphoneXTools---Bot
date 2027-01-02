@@ -32,6 +32,9 @@ jobs:
       - name: Install dependencies
         working-directory: bot
         run: npm ci
+      - name: Audit production dependencies
+        working-directory: bot
+        run: npm audit --omit=dev --audit-level=high
       - name: Run bot tests
         working-directory: bot
         run: npm test
