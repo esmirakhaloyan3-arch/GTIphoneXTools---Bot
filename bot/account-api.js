@@ -166,7 +166,6 @@ function ensureBootstrapAccount(role, loginEnv, passwordEnv) {
 if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
   console.error("AUTH_SESSION_SECRET is missing or shorter than 32 characters; account API will refuse requests.");
 }
-ensureBootstrapAccount("player", "PLAYER_LOGIN", "PLAYER_PASSWORD");
 ensureBootstrapAccount("creator", "CREATOR_LOGIN", "CREATOR_PASSWORD");
 ensureBootstrapAccount("developer", "DEVELOPER_LOGIN", "DEVELOPER_PASSWORD");
 
@@ -182,17 +181,24 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && route === "/api/health") return send(res, 200, { ok: true, service: "GTIphoneXTools accounts" });
     if (req.method === "GET" && route === "/api/auth/registration-status") {
       const pairs = {
-        player: !!normalizeLogin(process.env.PLAYER_LOGIN) && validPassword(cleanSecret(process.env.PLAYER_PASSWORD)),
+        // Players self-register and never need a shared Railway credential.
+        player: true,
         creator: !!normalizeLogin(process.env.CREATOR_LOGIN) && validPassword(cleanSecret(process.env.CREATOR_PASSWORD)),
         developer: !!normalizeLogin(process.env.DEVELOPER_LOGIN) && validPassword(cleanSecret(process.env.DEVELOPER_PASSWORD))
       };
-      return send(res, 200, { ok: true, registrationCodesConfigured: pairs, allConfigured: Object.values(pairs).every(Boolean) });
+      return send(res, 200, {
+        ok: true,
+        registrationCodesConfigured: pairs,
+        playerRegistrationOpen: true,
+        privilegedCodesConfigured: pairs.creator && pairs.developer,
+        // Keep the legacy readiness flag true while ordinary player registration is available.
+        allConfigured: true
+      });
     }
     if (req.method === "POST" && route === "/api/auth/register-account") {
       const accessLogin = normalizeLogin(body.accessLogin);
       const accessPassword = cleanSecret(body.accessPassword);
       const accessPairs = [
-        { role: "player", login: normalizeLogin(process.env.PLAYER_LOGIN), password: cleanSecret(process.env.PLAYER_PASSWORD) },
         { role: "creator", login: normalizeLogin(process.env.CREATOR_LOGIN), password: cleanSecret(process.env.CREATOR_PASSWORD) },
         { role: "developer", login: normalizeLogin(process.env.DEVELOPER_LOGIN), password: cleanSecret(process.env.DEVELOPER_PASSWORD) }
       ];
