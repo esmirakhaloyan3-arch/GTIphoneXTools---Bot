@@ -67,7 +67,7 @@ function panel() {
     "**Текущий статус:** " + state.cycle.status + (state.cycle.stopReason ? " — " + state.cycle.stopReason : ""),
     "",
     "15 вопросов по роли кандидата. ИИ оценивает ответы от 0 до 15, порог 8,5. Окончательное решение принимает только руководство.",
-    "Перед ответами бот запрашивает согласие на отправку голоса в OpenAI для распознавания и ИИ-оценки. Аудиофайлы на сервере не сохраняются."
+    "Перед ответами бот запрашивает согласие на отправку голоса в Groq для распознавания. Текст ответов оценивается через Groq; голос бота генерируется Fish Audio. Аудиофайлы на сервере не сохраняются."
   ];
   return {
     embeds: [new EmbedBuilder().setColor(0xD4AF37).setTitle("🤖 XenoCore Auto Interview").setDescription(lines.join("\n"))],
@@ -146,7 +146,8 @@ function rolePanel() {
 
 async function preflight(guild) {
   const s = state.settings;
-  if (!process.env.OPENAI_API_KEY) throw new Error("В Railway не настроена переменная OPENAI_API_KEY.");
+  if (!process.env.GROQ_API_KEY) throw new Error("В Railway не настроена переменная GROQ_API_KEY.");
+  if (!process.env.FISH_AUDIO_API_KEY) throw new Error("В Railway не настроена переменная FISH_AUDIO_API_KEY.");
   if (!stateApi.hasRequiredSettings(s)) throw new Error("Не настроены все каналы и роли Auto Interview, включая отдельный текстовый системный журнал.");
   if (recruitment.getInterviewSettings().roleId !== s.candidateRoleId) throw new Error("Роль «Кандидат на собеседование» должна совпадать с ролью обзвона в настройках «Автоматический набор».");
   const ids = [s.waitingVoiceChannelId, s.interviewVoiceChannelId, s.resultVoiceChannelId, s.resultsTextChannelId, s.notificationsTextChannelId, s.systemLogTextChannelId];
@@ -441,7 +442,7 @@ async function sendConsentPrompt(candidate) {
   try {
     const user = await clientRef.users.fetch(candidate.userId);
     await user.send({
-      content: "🔐 Перед собеседованием подтвердите согласие. Голосовые ответы будут отправлены в OpenAI для распознавания; текст ответов сохранится в закрытом отчёте для руководства. Исходные аудиофайлы бот не сохраняет. Вы можете отказаться.",
+      content: "🔐 Перед собеседованием подтвердите согласие. Голосовые ответы будут отправлены в Groq для распознавания; текст ответов будет оценён ИИ через Groq и сохранится в закрытом отчёте для руководства. Голос бота генерируется Fish Audio. Исходные аудиофайлы бот не сохраняет. Вы можете отказаться.",
       components: [new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId("interview:consent:yes:" + candidate.userId).setLabel("Согласен").setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId("interview:consent:no:" + candidate.userId).setLabel("Не согласен").setStyle(ButtonStyle.Danger),

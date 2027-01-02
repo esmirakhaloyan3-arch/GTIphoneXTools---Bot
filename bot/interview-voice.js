@@ -1,7 +1,6 @@
 "use strict";
 
 const { Readable } = require("node:stream");
-const WebSocket = require("ws");
 const {
   joinVoiceChannel, entersState, VoiceConnectionStatus, createAudioPlayer,
   AudioPlayerStatus, createAudioResource, StreamType, EndBehaviorType,
@@ -19,7 +18,7 @@ function networkingStateLabel(state) {
 
 function redactVoiceDebug(value) {
   let text = String(value || "");
-  for (const secret of [process.env.DISCORD_BOT_TOKEN, process.env.OPENAI_API_KEY]) {
+  for (const secret of [process.env.DISCORD_BOT_TOKEN, process.env.GROQ_API_KEY, process.env.FISH_AUDIO_API_KEY]) {
     if (secret) text = text.split(secret).join("[redacted]");
   }
   return text.replace(/(["']?(?:access_?token|token|secret_?key|session_?id|user_?id|server_?id|channel_?id|authorization|password)["']?\s*:\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\[[^\]]*\]|[^,}\s]+)/giu, "$1[redacted]").slice(0, 1200);
@@ -73,7 +72,49 @@ function pcm24MonoTo48Stereo(pcm) {
   return output;
 }
 
-async function transcribePcm(pcm, apiKey, model = process.env.INTERVIEW_STT_MODEL || "gpt-transcribe") {
+function wavTo48kStereoPcm(wav) {
+  if (!Buffer.isBuffer(wav) || wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") {
+    throw voiceError("Fish Audio returned an invalid WAV file.", "TTS_INVALID_AUDIO");
+  }
+  let format = null, channels = 0, sampleRate = 0, bitsPerSample = 0, data = null;
+  for (let offset = 12; offset + 8 <= wav.length;) {
+    const id = wav.toString("ascii", offset, offset + 4);
+    const size = wav.readUInt32LE(offset + 4);
+    const body = offset + 8;
+    if (body + size > wav.length) throw voiceError("Fish Audio returned a truncated WAV file.", "TTS_INVALID_AUDIO");
+    if (id === "fmt " && size >= 16) {
+      format = wav.readUInt16LE(body);
+      channels = wav.readUInt16LE(body + 2);
+      sampleRate = wav.readUInt32LE(body + 4);
+      bitsPerSample = wav.readUInt16LE(body + 14);
+    } else if (id === "data") data = wav.subarray(body, body + size);
+    offset = body + size + (size % 2);
+  }
+  if (format !== 1 || ![1, 2].includes(channels) || bitsPerSample !== 16 || !sampleRate || !data || data.length % (channels * 2)) {
+    throw voiceError("Fish Audio WAV must contain mono/stereo PCM16 audio.", "TTS_INVALID_AUDIO");
+  }
+  const sourceFrames = data.length / (channels * 2);
+  const targetFrames = Math.max(1, Math.round(sourceFrames * 48000 / sampleRate));
+  if (targetFrames > 48000 * 90) throw voiceError("Fish Audio speech exceeded the 90-second safety limit.", "TTS_AUDIO_LIMIT");
+  const output = Buffer.allocUnsafe(targetFrames * 4);
+  for (let frame = 0; frame < targetFrames; frame++) {
+    const sourcePosition = frame * sampleRate / 48000;
+    const leftIndex = Math.min(sourceFrames - 1, Math.floor(sourcePosition));
+    const rightIndex = Math.min(sourceFrames - 1, leftIndex + 1);
+    const mix = sourcePosition - leftIndex;
+    for (let channel = 0; channel < 2; channel++) {
+      const sourceChannel = channels === 1 ? 0 : channel;
+      const a = data.readInt16LE((leftIndex * channels + sourceChannel) * 2);
+      const b = data.readInt16LE((rightIndex * channels + sourceChannel) * 2);
+      const sample = Math.max(-32768, Math.min(32767, Math.round(a + (b - a) * mix)));
+      output.writeInt16LE(sample, frame * 4 + channel * 2);
+    }
+  }
+  return output;
+}
+
+async function transcribePcm(pcm, apiKey = process.env.GROQ_API_KEY, model = process.env.INTERVIEW_STT_MODEL || "whisper-large-v3-turbo") {
+  if (!apiKey) throw voiceError("GROQ_API_KEY is missing.", "GROQ_KEY_MISSING");
   const form = new FormData();
   form.append("file", new Blob([wavFromPcm(pcm)], { type: "audio/wav" }), "answer.wav");
   form.append("model", model);
@@ -81,7 +122,7 @@ async function transcribePcm(pcm, apiKey, model = process.env.INTERVIEW_STT_MODE
   form.append("prompt", "Русская речь на собеседовании для GTIphoneXTools. Названия: XenoCore, Assistant, Media, GTIphoneXTools.");
   let response;
   try {
-    response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
       method: "POST", headers: { Authorization: "Bearer " + apiKey }, body: form, signal: AbortSignal.timeout(60000)
     });
   } catch (error) {
@@ -89,156 +130,56 @@ async function transcribePcm(pcm, apiKey, model = process.env.INTERVIEW_STT_MODE
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const retryable = response.status === 429 || response.status >= 500;
-    throw voiceError("Speech transcription failed (" + response.status + "): " + redactVoiceDebug(payload.error?.message || "unknown error").slice(0, 250), "TRANSCRIPTION_HTTP", retryable);
+    const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+    throw voiceError("Groq speech transcription failed (" + response.status + "): " + redactVoiceDebug(payload.error?.message || payload.message || "unknown error").slice(0, 250), "TRANSCRIPTION_HTTP", retryable);
   }
   return String(payload.text || "").trim();
 }
 
-function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
-  let connection = null, player = null, receiver = null, activeUserId = null, ttsSocket = null;
-  let ttsReadyPromise = null;
+async function generateFishSpeechPcm(text, apiKey = process.env.FISH_AUDIO_API_KEY, model = process.env.INTERVIEW_TTS_MODEL || "s3-pro-free") {
+  if (!apiKey) throw voiceError("FISH_AUDIO_API_KEY is missing.", "FISH_KEY_MISSING");
+  const spokenText = String(text || "").trim().slice(0, 4000);
+  if (!spokenText) throw voiceError("TTS text is empty.", "TTS_EMPTY_TEXT");
+  let response;
+  try {
+    response = await fetch("https://api.fish.audio/v1/tts", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": "application/json",
+        model
+      },
+      body: JSON.stringify({ text: spokenText, format: "wav", sample_rate: 48000, language: "ru" }),
+      signal: AbortSignal.timeout(60000)
+    });
+  } catch (error) {
+    throw voiceError("Fish Audio TTS network request failed: " + redactVoiceDebug(error?.message || error), "TTS_NETWORK", true);
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+    throw voiceError("Fish Audio TTS failed (" + response.status + "): " + redactVoiceDebug(payload.message || payload.error?.message || "unknown API error").slice(0, 250), "TTS_HTTP", retryable);
+  }
+  const wav = Buffer.from(await response.arrayBuffer());
+  return wavTo48kStereoPcm(wav);
+}
+
+function createVoiceService({ groqApiKey = process.env.GROQ_API_KEY, fishApiKey = process.env.FISH_AUDIO_API_KEY } = {}) {
+  let connection = null, player = null, receiver = null, activeUserId = null;
   let dependencyReportLogged = false;
   let cancelActiveCapture = null;
   let speechInProgress = false;
 
-  function sendTtsEvent(event) {
-    if (!ttsSocket || ttsSocket.readyState !== WebSocket.OPEN) throw new Error("Realtime TTS connection is not open.");
-    ttsSocket.send(JSON.stringify(event));
-  }
-
-  async function waitForTtsEvent(types, timeoutMs = 20000) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { cleanup(); reject(new Error("Realtime TTS timed out waiting for " + types.join("/"))); }, timeoutMs);
-      const onMessage = raw => {
-        let event;
-        try { event = JSON.parse(raw.toString()); } catch { return; }
-        if (event.type === "error") { cleanup(); reject(new Error(event.error?.message || "Realtime TTS API error.")); return; }
-        if (types.includes(event.type)) { cleanup(); resolve(event); }
-      };
-      const onError = error => { cleanup(); reject(error); };
-      const onClose = (code, reason) => {
-        cleanup();
-        reject(new Error("Realtime TTS WebSocket closed (code=" + code + ", reason=" + redactVoiceDebug(reason?.toString()).slice(0, 150) + ")."));
-      };
-      const cleanup = () => { clearTimeout(timer); ttsSocket?.off("message", onMessage); ttsSocket?.off("error", onError); ttsSocket?.off("close", onClose); };
-      ttsSocket.on("message", onMessage); ttsSocket.on("error", onError); ttsSocket.on("close", onClose);
-    });
-  }
-
-  async function waitForTtsSocketOpen(socket, timeoutMs = 20000) {
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        clearTimeout(timer);
-        socket.off("open", onOpen);
-        socket.off("error", onError);
-        socket.off("close", onClose);
-      };
-      const onOpen = () => { cleanup(); resolve(); };
-      const onError = error => { cleanup(); reject(error); };
-      const onClose = (code, reason) => {
-        cleanup();
-        reject(new Error("Realtime TTS WebSocket closed before opening (code=" + code + ", reason=" + redactVoiceDebug(reason?.toString()).slice(0, 150) + ")."));
-      };
-      const timer = setTimeout(() => { cleanup(); reject(new Error("Realtime TTS WebSocket open timed out after " + timeoutMs + "ms.")); }, timeoutMs);
-      socket.once("open", onOpen);
-      socket.once("error", onError);
-      socket.once("close", onClose);
-    });
-  }
-
-  async function ensureTtsConnection() {
-    if (ttsSocket?.readyState === WebSocket.OPEN) return;
-    if (ttsReadyPromise) return ttsReadyPromise;
-    ttsReadyPromise = (async () => {
-      if (!apiKey) throw new Error("OPENAI_API_KEY is missing.");
-      ttsSocket = new WebSocket("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini", {
-        headers: { Authorization: "Bearer " + apiKey }
-      });
-      const created = waitForTtsEvent(["session.created"]);
-      console.info("[Auto Interview voice] Realtime TTS WebSocket opening; model=gpt-realtime-2.1-mini.");
-      await waitForTtsSocketOpen(ttsSocket);
-      await created;
-      console.info("[Auto Interview voice] Realtime TTS session created.");
-      const updated = waitForTtsEvent(["session.updated"]);
-      sendTtsEvent({
-        type: "session.update",
-        session: {
-          type: "realtime",
-          output_modalities: ["audio"],
-          audio: { output: { format: { type: "audio/pcm", rate: 24000 }, voice: process.env.INTERVIEW_TTS_VOICE || "cedar" } },
-          instructions: "Ты — ИИ-голос администратора XenoCore | HQ. Говори на русском языке дружелюбным, уверенным мужским голосом администратора: тепло, спокойно, чётко и естественно, без роботизированной монотонности. Зачитывай только переданный текст дословно, не добавляй вопросы, комментарии или новые сведения. Не торопись; делай короткие естественные паузы между предложениями."
-        }
-      });
-      await updated;
-      console.info("[Auto Interview voice] Realtime TTS session configured; voice=" + (process.env.INTERVIEW_TTS_VOICE || "cedar") + ".");
-    })();
-    try { await ttsReadyPromise; } finally { ttsReadyPromise = null; }
-  }
-
   async function generateSpeechPcm(text) {
-    await ensureTtsConnection();
-    return new Promise((resolve, reject) => {
-      const chunks = [];
-      let spokenTranscript = "";
-      let audioBytes = 0;
-      let settled = false;
-      const timer = setTimeout(() => finish(new Error("Realtime speech generation timed out.")), 60000);
-      const finish = error => {
-        if (settled) return;
-        settled = true; clearTimeout(timer);
-        ttsSocket?.off("message", onMessage);
-        ttsSocket?.off("error", onError);
-        ttsSocket?.off("close", onClose);
-        if (error) reject(error);
-        else if (!chunks.length) reject(new Error("Realtime TTS returned no audio."));
-        else {
-          const normalize = value => String(value || "").toLocaleLowerCase("ru-RU").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean);
-          const left = normalize(spokenTranscript), right = normalize(text);
-          const row = Array.from({ length: left.length + 1 }, (_, i) => { const r = new Array(right.length + 1); r[0] = i; return r; });
-          for (let j = 0; j <= right.length; j++) row[0][j] = j;
-          for (let i = 1; i <= left.length; i++) for (let j = 1; j <= right.length; j++) row[i][j] = Math.min(row[i - 1][j] + 1, row[i][j - 1] + 1, row[i - 1][j - 1] + (left[i - 1] === right[j - 1] ? 0 : 1));
-          const similarity = 1 - row[left.length][right.length] / Math.max(1, left.length, right.length);
-          if (!spokenTranscript || similarity < 0.88) reject(new Error("Realtime TTS changed too much of the prompt; interview paused to avoid asking a different question."));
-          else resolve(pcm24MonoTo48Stereo(Buffer.concat(chunks)));
-        }
-      };
-      const onError = error => finish(error);
-      const onClose = (code, reason) => finish(new Error("Realtime TTS WebSocket closed during speech (code=" + code + ", reason=" + redactVoiceDebug(reason?.toString()).slice(0, 150) + ")."));
-      const onMessage = raw => {
-        let event;
-        try { event = JSON.parse(raw.toString()); } catch { return; }
-        if (event.type === "response.output_audio.delta" && event.delta) {
-          const chunk = Buffer.from(event.delta, "base64");
-          audioBytes += chunk.length;
-          if (audioBytes > 24_000 * 2 * 2 * 90) return finish(voiceError("Realtime TTS audio exceeded the 90-second safety limit.", "TTS_AUDIO_LIMIT"));
-          chunks.push(chunk);
-        }
-        if (event.type === "response.output_audio_transcript.delta" && event.delta) spokenTranscript += event.delta;
-        if (event.type === "response.output_audio_transcript.done" && event.transcript) spokenTranscript = event.transcript;
-        if (event.type === "error") finish(new Error(event.error?.message || "Realtime TTS API error."));
-        if (event.type === "response.done") {
-          if (event.response?.status !== "completed") finish(new Error("Realtime TTS response did not complete."));
-          else finish(null);
-        }
-      };
-      ttsSocket.on("message", onMessage);
-      ttsSocket.once("error", onError);
-      ttsSocket.once("close", onClose);
-      try {
-        sendTtsEvent({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: String(text).slice(0, 4000) }] } });
-        sendTtsEvent({ type: "response.create", response: { output_modalities: ["audio"] } });
-      } catch (error) { finish(error); }
-    });
+    return generateFishSpeechPcm(text, fishApiKey);
   }
 
-  async function connect(channel) {
+async function connect(channel) {
     if (!dependencyReportLogged) {
       console.info("[Auto Interview voice] Dependency report:\n" + generateDependencyReport());
-      console.info("[Auto Interview voice] Loaded modules: Node.js " + process.version + ", @discordjs/voice " + voiceVersion + ", @snazzah/davey " + daveVersion + ", ws " + require("ws/package.json").version + ".");
+      console.info("[Auto Interview voice] Loaded modules: Node.js " + process.version + ", @discordjs/voice " + voiceVersion + ", @snazzah/davey " + daveVersion + ".");
       dependencyReportLogged = true;
     }
-    if (!apiKey) throw new Error("OPENAI_API_KEY is missing.");
     if (!channel || !channel.guild || channel.type !== 2) throw new Error("Interview voice channel is unavailable.");
     if (connection?.state?.status === VoiceConnectionStatus.Ready && player && receiver) return connection;
 
@@ -319,7 +260,6 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
         player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
         connection.subscribe(player);
         receiver = connection.receiver;
-        await ensureTtsConnection();
         eventLog("voice connection ready on attempt " + attempt + ".");
         return connection;
       }, async (error, eventLog) => {
@@ -445,7 +385,7 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
     if (!connection || connection.state.status !== VoiceConnectionStatus.Ready) throw new Error("Discord voice connection was lost during candidate audio capture.");
     if (!pcm) throw voiceError("Candidate audio capture was cancelled before speech was decoded.", "NO_SPEECH", true);
     console.info("[Auto Interview voice] Sending decoded candidate speech to Russian transcription; userId=" + userId + ", pcmBytes=" + pcm.length + ".");
-    const transcript = await transcribePcm(pcm, apiKey);
+    const transcript = await transcribePcm(pcm, groqApiKey);
     if (!transcript) throw voiceError("Speech recognition returned an empty transcript.", "EMPTY_TRANSCRIPTION", true);
     console.info("[Auto Interview voice] Candidate speech transcribed; userId=" + userId + ", characters=" + transcript.length + ".");
     return transcript;
@@ -455,11 +395,10 @@ function createVoiceService({ apiKey = process.env.OPENAI_API_KEY } = {}) {
     cancelActiveCapture?.();
     try { player?.stop(true); } catch {}
     try { connection?.destroy(); } catch {}
-    try { if (ttsSocket && ttsSocket.readyState === WebSocket.OPEN) ttsSocket.close(); } catch {}
-    connection = null; player = null; receiver = null; activeUserId = null; ttsSocket = null; ttsReadyPromise = null;
+    connection = null; player = null; receiver = null; activeUserId = null;
   }
 
   return { connect, speak, capturePcm, answer, disconnect, cancelCapture: () => cancelActiveCapture?.(), get connected() { return Boolean(connection && connection.state.status === VoiceConnectionStatus.Ready); } };
 }
 
-module.exports = { wavFromPcm, pcm24MonoTo48Stereo, transcribePcm, createVoiceService, networkingStateLabel, redactVoiceDebug, runVoiceAttempt };
+module.exports = { wavFromPcm, pcm24MonoTo48Stereo, wavTo48kStereoPcm, transcribePcm, generateFishSpeechPcm, createVoiceService, networkingStateLabel, redactVoiceDebug, runVoiceAttempt };

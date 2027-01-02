@@ -83,21 +83,20 @@ function evaluateInterview(kind, answers) {
 }
 
 
-async function evaluateInterviewWithAI(kind, answers, apiKey = process.env.OPENAI_API_KEY) {
+async function evaluateInterviewWithAI(kind, answers, apiKey = process.env.GROQ_API_KEY) {
   const track = getTrack(kind);
   if (!track) throw new TypeError("Unknown interview track; expected assistant or media.");
-  if (!apiKey) throw new Error("OPENAI_API_KEY is not configured; interview must remain pending for leadership review.");
+  if (!apiKey) throw new Error("GROQ_API_KEY is not configured; interview must remain pending for leadership review.");
   const answerMap = answers && typeof answers === "object" ? answers : {};
   const rubric = track.questions.map(q => ({
     id: q.id, question: q.question, criteria: q.criteria,
     answer: String(answerMap[q.id] || "")
   }));
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: { "Authorization": "Bearer " + apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: process.env.INTERVIEW_AI_MODEL || "gpt-6.2-sol",
-      reasoning_effort: "low",
+      model: process.env.INTERVIEW_AI_MODEL || "openai/gpt-oss-20b",
       max_completion_tokens: 4000,
       response_format: {
         type: "json_schema",
@@ -135,7 +134,7 @@ async function evaluateInterviewWithAI(kind, answers, apiKey = process.env.OPENA
   });
   if (details.some(x => x.points === null)) throw new Error("Interview AI did not return a valid score for all 15 questions.");
   const total = details.reduce((sum, item) => sum + item.points, 0);
-  return { kind, label: track.label, maxPoints: 15, passThreshold: 8.5, total, passedThreshold: total >= 8.5, details, assessedAt: new Date().toISOString(), assessmentSource: "openai-advisory", recommendation: String(parsed.recommendation || "Требуется ручная оценка руководства.") };
+  return { kind, label: track.label, maxPoints: 15, passThreshold: 8.5, total, passedThreshold: total >= 8.5, details, assessedAt: new Date().toISOString(), assessmentSource: "groq-advisory", recommendation: String(parsed.recommendation || "Требуется ручная оценка руководства.") };
 }
 
 module.exports = { INTERVIEW_TRACKS, getTrack, scoreAnswer, evaluateInterview, evaluateInterviewWithAI };
