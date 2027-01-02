@@ -246,8 +246,9 @@ async function syncCandidates(candidateUserIds = []) {
     const validRows = rows.filter(row =>
       ["assistant", "media"].includes(row.kind) && row.applicationId && row.guildId
     ).sort((a, b) => {
-      const byDate = Date.parse(b.approvedAt || 0) - Date.parse(a.approvedAt || 0);
-      return byDate || String(b.applicationId).localeCompare(String(a.applicationId));
+      const dateA = Date.parse(a.approvedAt || "") || 0;
+      const dateB = Date.parse(b.approvedAt || "") || 0;
+      return dateB - dateA || String(b.applicationId).localeCompare(String(a.applicationId));
     });
     const row = validRows[0];
     const current = state.candidates[userId];
@@ -258,9 +259,15 @@ async function syncCandidates(candidateUserIds = []) {
       if (JSON.stringify(previous[userId] || []) !== JSON.stringify(ids)) notices.push({ userId, guildId: rows[0]?.guildId, ids, unresolvedRole: true });
       continue;
     }
-    // Clear stale ambiguity locks even when the newly selected application differs.
-    if (current?.status === "needs_review") current.status = "queued";
-    if (candidatesToQueue.has(userId) || ["queued", "absent", "interviewing", "needs_review"].includes(current?.status)) {
+    // Never replace a candidate in the middle of a live interview or review.
+    if (current?.status === "interviewing" || current?.status === "awaiting_decision") continue;
+    const needsEnqueue = candidatesToQueue.has(userId) ||
+      ["queued", "absent", "needs_review"].includes(current?.status);
+    if (needsEnqueue && current?.applicationId !== row.applicationId) {
+      // Replace stale pending entries only; preserve cooldown and attempt history.
+      if (current) current.status = "rejected";
+    }
+    if (needsEnqueue) {
       stateApi.enqueueCandidate(state, { userId: row.userId, guildId: row.guildId, kind: row.kind, applicationId: row.applicationId });
     }
   }
