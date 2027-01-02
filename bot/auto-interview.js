@@ -451,29 +451,46 @@ async function waitForConsent(candidate) {
   return "timeout";
 }
 
-function waitForVoiceChannel(guild, userId, channelId, timeoutMs = 5000) {
+function waitForVoiceChannel(guild, userId, channelId, timeoutMs = 5000, client = clientRef) {
+  if (!client?.on || !client?.off) return Promise.reject(new Error("Discord voice-state events are unavailable."));
   const cachedMember = guild.members.cache.get(userId);
   if (cachedMember?.voice.channelId === channelId) return Promise.resolve(true);
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer;
     const cleanup = () => {
-      clearTimeout(timer);
-      clientRef.off("voiceStateUpdate", onVoiceStateUpdate);
+      if (timer) clearTimeout(timer);
+      client.off("voiceStateUpdate", onVoiceStateUpdate);
+    };
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve(true);
     };
     const onVoiceStateUpdate = (oldState, newState) => {
       if (newState.guild.id !== guild.id || newState.id !== userId) return;
-      if (newState.channelId === channelId) {
-        cleanup();
-        resolve(true);
-      } else if (!newState.channelId) {
-        cleanup();
-        reject(new Error("Кандидат " + userId + " отключился до подтверждения перемещения."));
-      }
+      if (newState.channelId === channelId) finish();
+      else if (!newState.channelId) finish(new Error("Кандидат " + userId + " отключился до подтверждения перемещения."));
     };
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error("Discord не подтвердил перемещение кандидата " + userId + " в целевой голосовой канал за " + timeoutMs + "ms."));
+    timer = setTimeout(() => {
+      finish(new Error("Discord не подтвердил перемещение кандидата " + userId + " в целевой голосовой канал за " + timeoutMs + "ms."));
     }, timeoutMs);
-    clientRef.on("voiceStateUpdate", onVoiceStateUpdate);
+    // Subscribe before checking REST/cache state: the voiceStateUpdate event
+    // may arrive while setChannel() is resolving, before this waiter is created.
+    client.on("voiceStateUpdate", onVoiceStateUpdate);
+    const latestCachedMember = guild.members.cache.get(userId);
+    if (latestCachedMember?.voice.channelId === channelId) {
+      finish();
+      return;
+    }
+    // A REST refresh closes the remaining race where Discord updated the
+    // member before this listener was attached and the cache is still stale.
+    guild.members.fetch(userId).then(member => {
+      if (member?.voice.channelId === channelId) finish();
+      else if (member && !member.voice.channelId) finish(new Error("Кандидат " + userId + " отключился до подтверждения перемещения."));
+    }).catch(() => {});
   });
 }
 
@@ -980,4 +997,4 @@ function start(client, options = {}) {
   }).catch(error => console.error("Auto Interview settings discovery:", error));
 }
 
-module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, getState: () => state };
+module.exports = { handle, handleMessage, panel, channelPanel, start, tick, handleVoiceStateUpdate, waitForVoiceChannel, getState: () => state };
