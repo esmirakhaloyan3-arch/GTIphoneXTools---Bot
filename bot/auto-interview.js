@@ -8,6 +8,7 @@ const questions = require("./interview-questions");
 const { createVoiceService } = require("./interview-voice");
 const { captureAnswerWithRetries } = require("./interview-dialogue");
 const recruitment = require("./recruitment");
+const moscowTime = require("./moscow-time");
 
 const OWNER_ID = process.env.BOT_OWNER_ID || "1424314972795830282";
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(__dirname, "data");
@@ -60,6 +61,7 @@ function panel() {
     "**Отчёты:** " + (s.resultsTextChannelId ? "<#" + s.resultsTextChannelId + ">" : "не настроено"),
     "**Уведомления об обзвоне:** " + (s.notificationsTextChannelId ? "<#" + s.notificationsTextChannelId + ">" : "не настроено"),
     "**Журнал системы:** " + (s.systemLogTextChannelId ? "<#" + s.systemLogTextChannelId + ">" : "не настроено"),
+    "**Время обзвона:** " + (s.scheduleTextChannelId ? "<#" + s.scheduleTextChannelId + ">" : "не настроено"),
     "**Роль кандидата:** " + (s.candidateRoleId ? "<@&" + s.candidateRoleId + ">" : "не настроена"),
     "**Assistant:** " + (s.assistantRoleId ? "<@&" + s.assistantRoleId + ">" : "не настроена"),
     "**Media:** " + (s.mediaRoleId ? "<@&" + s.mediaRoleId + ">" : "не настроена"),
@@ -92,10 +94,11 @@ function channelPanel(page = 0) {
     ["resultVoiceChannelId", "Канал ожидания результата", [ChannelType.GuildVoice]],
     ["resultsTextChannelId", "Текстовый канал результатов", [ChannelType.GuildText, ChannelType.GuildAnnouncement]],
     ["notificationsTextChannelId", "Канал уведомлений и тегов обзвона", [ChannelType.GuildText, ChannelType.GuildAnnouncement]],
-    ["systemLogTextChannelId", "Текстовый журнал работы системы", [ChannelType.GuildText, ChannelType.GuildAnnouncement]]
+    ["systemLogTextChannelId", "Текстовый журнал работы системы", [ChannelType.GuildText, ChannelType.GuildAnnouncement]],
+    ["scheduleTextChannelId", "Текстовый канал «Время обзвона»", [ChannelType.GuildText, ChannelType.GuildAnnouncement]]
   ];
-  const currentPage = Math.max(0, Math.min(2, Number(page) || 0));
-  const visible = currentPage === 0 ? defs.slice(0, 3) : currentPage === 1 ? defs.slice(3, 5) : defs.slice(5);
+  const currentPage = Math.max(0, Math.min(3, Number(page) || 0));
+  const visible = currentPage === 0 ? defs.slice(0, 3) : currentPage === 1 ? defs.slice(3, 5) : currentPage === 2 ? defs.slice(5, 6) : defs.slice(6);
   // Discord allows at most five ActionRows per message. Channel selects each
   // occupy a full row, so split channel selection across three pages.
   const rows = visible.map(([key, placeholder, types]) =>
@@ -120,9 +123,15 @@ function channelPanel(page = 0) {
       new ButtonBuilder().setCustomId("interview:channels:next:2").setLabel("Журнал →").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("interview:back").setLabel("В меню Auto Interview").setStyle(ButtonStyle.Secondary)
     );
-  } else {
+  } else if (currentPage === 2) {
     navigation.addComponents(
       new ButtonBuilder().setCustomId("interview:channels:prev:1").setLabel("← Текстовые каналы").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("interview:channels:next:3").setLabel("Время обзвона →").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("interview:back").setLabel("В меню Auto Interview").setStyle(ButtonStyle.Secondary)
+    );
+  } else {
+    navigation.addComponents(
+      new ButtonBuilder().setCustomId("interview:channels:prev:2").setLabel("← Журнал").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("interview:back").setLabel("В меню Auto Interview").setStyle(ButtonStyle.Secondary)
     );
   }
@@ -131,7 +140,7 @@ function channelPanel(page = 0) {
     ? "Страница 1/3 — выберите три голосовых канала."
     : currentPage === 1
       ? "Страница 2/3 — выберите канал результатов и отдельный текстовый канал уведомлений."
-      : "Страница 3/3 — выберите отдельный текстовый журнал работы системы.";
+       : currentPage === 2 ? "Страница 3/4 — выберите отдельный текстовый журнал работы системы." : "Страница 4/4 — выберите канал, где кандидаты будут отправлять время обзвона.";
   return { content: description + " Настройки сохраняются автоматически.", components: rows, ephemeral: true };
 }
 
@@ -787,7 +796,7 @@ async function handle(interaction) {
   }
   if (interaction.isChannelSelectMenu() && id.startsWith("interview:channel:")) {
     const key = id.split(":")[2];
-    if (!["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId"].includes(key)) { await interaction.reply({ content: "Неизвестный параметр канала.", ephemeral: true }); return true; }
+    if (!["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId", "scheduleTextChannelId"].includes(key)) { await interaction.reply({ content: "Неизвестный параметр канала.", ephemeral: true }); return true; }
     const channel = await interaction.guild.channels.fetch(interaction.values[0]).catch(() => null);
     const textKey = ["resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId"].includes(key);
     if (!channel || (textKey ? !channel.isTextBased() : channel.type !== ChannelType.GuildVoice)) { await interaction.reply({ content: "Выбранный канал удалён, недоступен или имеет неподходящий тип.", ephemeral: true }); return true; }
@@ -799,7 +808,7 @@ async function handle(interaction) {
     const missing = required.filter(permission => !perms?.has(permission));
     if (missing.length) { await interaction.reply({ content: "В канале «" + channel.name + "» у бота отсутствуют права: " + missing.join(", ") + ".", ephemeral: true }); return true; }
     const duplicateSetting = Object.entries(state.settings).find(([setting, channelId]) =>
-      setting !== key && ["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId"].includes(setting) && channelId === channel.id
+      setting !== key && ["waitingVoiceChannelId", "interviewVoiceChannelId", "resultVoiceChannelId", "resultsTextChannelId", "notificationsTextChannelId", "systemLogTextChannelId", "scheduleTextChannelId"].includes(setting) && channelId === channel.id
     );
     if (duplicateSetting) {
       await interaction.reply({ content: "Канал уже выбран для параметра " + duplicateSetting[0] + ". Для шести функций Auto Interview нужны отдельные каналы.", ephemeral: true });
@@ -831,7 +840,7 @@ async function handle(interaction) {
       }
     }
     state.settings[key] = channel.id; save();
-    const page = key === "systemLogTextChannelId" ? 2 : textKey ? 1 : 0;
+    const page = key === "scheduleTextChannelId" ? 3 : key === "systemLogTextChannelId" ? 2 : textKey ? 1 : 0;
     await interaction.update(updatePayload(channelPanel(page))); return true;
   }
   if (interaction.isRoleSelectMenu() && id.startsWith("interview:role:")) {
