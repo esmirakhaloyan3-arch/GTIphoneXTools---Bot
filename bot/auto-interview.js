@@ -36,18 +36,12 @@ async function notifyOwner(content) {
   }
 }
 
+// Runtime diagnostics stay in Railway logs only. Never post per-candidate,
+// per-question, transcription, or queue progress into the Discord journal.
 async function logSystem(message) {
   const text = "[Auto Interview] " + String(message || "").slice(0, 1800);
   try { console.info(text); } catch (error) {
     try { console.error("Auto Interview console logging failed:", error?.message || error); } catch {}
-  }
-  try {
-    if (!state.settings.systemLogTextChannelId || !clientRef?.channels) throw new Error("Системный текстовый канал не настроен.");
-    const channel = await clientRef.channels.fetch(state.settings.systemLogTextChannelId);
-    if (!channel?.isTextBased()) throw new Error("Системный журнал недоступен или выбран канал неподходящего типа.");
-    await channel.send({ content: text, allowedMentions: { parse: [] } });
-  } catch (error) {
-    console.error("Auto Interview system log delivery failed:", error.message || error);
   }
 }
 
