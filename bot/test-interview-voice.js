@@ -63,7 +63,7 @@ async function testFishAudioTtsRequest() {
     assert.equal(request.options.method, "POST");
     assert.equal(request.options.headers.Authorization, "Bearer fish-test-key");
     assert.equal(request.options.headers.model, "s3-pro-free");
-    assert.deepEqual(JSON.parse(request.options.body), { text: "Проверка голоса", format: "wav", sample_rate: 48000, language: "ru" });
+    assert.deepEqual(JSON.parse(request.options.body), { text: "Проверка голоса", format: "wav", sample_rate: 44100, language: "ru" });
     assert.equal(pcm.length, 8);
     global.fetch = async () => ({ ok: false, status: 429, json: async () => ({ message: "rate limited" }) });
     await assert.rejects(generateFishSpeechPcm("Повтор", "fish-test-key"), error => error.code === "TTS_HTTP" && error.retryable);
