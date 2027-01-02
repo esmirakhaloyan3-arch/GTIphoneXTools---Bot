@@ -3,7 +3,7 @@ FROM node:22-bookworm AS whisper-build
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake build-essential && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /src/whisper.cpp \
  && cmake -S /src/whisper.cpp -B /src/whisper.cpp/build \
-      -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=OFF \
+      -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_STATIC=ON \
  && cmake --build /src/whisper.cpp/build --config Release --parallel 2 --target whisper-cli
 
 FROM node:22-bookworm-slim AS runtime
@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl ffmpeg libgomp1 libstdc++6 python3 python3-pip \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=whisper-build /src/whisper.cpp/build/bin/whisper-cli /usr/local/bin/whisper-cli
-RUN pip3 install --break-system-packages --no-cache-dir "piper-tts>=1.5,<2"
+RUN pip3 install --break-system-packages --no-cache-dir "piper-tts==1.9.3"
 RUN mkdir -p /opt/models \
  && curl -fL --retry 4 --retry-delay 2 -o /opt/models/ggml-base.bin \
       https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin \
