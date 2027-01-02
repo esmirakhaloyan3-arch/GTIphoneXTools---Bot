@@ -2,7 +2,7 @@
 
 function isRepeatQuestionRequest(value) {
   const text = String(value || "").toLocaleLowerCase("ru-RU")
-    .replace(/ё/gu, "е").replace(/[^a-zа-я0-9 ]/giu, " ").replace(/\\s+/gu, " ").trim();
+    .replace(/ё/gu, "е").replace(/[^a-zа-я0-9 ]/giu, " ").replace(/\s+/gu, " ").trim();
   if (!text || text.length > 180) return false;
   return /(?:я )?не понял(?:а|и)?(?:\s+(?:этот|ваш|сам|самого))? вопрос|не понимаю вопрос|повторите(?: пожалуйста)?(?:\s+(?:вопрос|его))?|повторите еще раз|можно повторить(?: вопрос)?|скажите еще раз|не расслышал(?:а)? вопрос|что за вопрос|не услышал(?:а)? вопрос/iu.test(text);
 }
