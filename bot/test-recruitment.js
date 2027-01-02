@@ -32,4 +32,11 @@ assert.equal(r.REFUSAL_REASONS.length,21,"All refusal reasons should be availabl
 assert.ok(r.refusalReason("copy").includes("подтверждено"),"Copy refusal must require confirmed evidence.");
 assert.equal(r.refusalReason("other"),null,"Custom reason must require reviewer text.");
 assert.equal(r.refusalReason("unknown"),null,"Unknown reason IDs must not be accepted.");
+
+const approvedRows=r.listApprovedInterviewCandidates({
+  old:{status:"approved",userId:"u1",guildId:"g1",threadId:"app1",kind:"assistant",roleId:"old-role",decidedAt:"2027-01-01T10:00:00.000Z"},
+  rejected:{status:"rejected",userId:"u2",guildId:"g1",threadId:"app2",kind:"assistant",roleId:"current-role"}
+});
+assert.equal(approvedRows.length,1,"Previously approved applications remain eligible even if the configured role later changes.");
+assert.equal(approvedRows[0].roleId,"old-role","The role granted at approval time remains attached to the approval record.");
 console.log("Recruitment validation tests passed:",{assistant:a.score,media:m.score,refusalReasons:r.REFUSAL_REASONS.length});
