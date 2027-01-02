@@ -69,7 +69,7 @@ function panel() {
     "**Следующий цикл:** " + (state.cycle.nextAt ? "<t:" + Math.floor(Date.parse(state.cycle.nextAt) / 1000) + ":F>" : "после завершения текущего цикла"),
     "**Текущий статус:** " + state.cycle.status + (state.cycle.stopReason ? " — " + state.cycle.stopReason : ""),
     "",
-    "15 вопросов по роли кандидата. Локальная оценка по критериям: 0–15 баллов, порог 8,5. Окончательное решение принимает только руководство.",
+    "15 вопросов по выбранной роли. Бот оценивает ответы по критериям: 0–15 баллов. При результате от 8,5 баллов кандидат проходит и получает соответствующую роль автоматически.",
     "Перед ответами бот запрашивает согласие на локальную обработку голоса на сервере XenoCore | HQ. Аудио временно обрабатывается для распознавания и удаляется; текст ответов сохраняется в закрытом отчёте для руководства."
   ];
   return {
@@ -599,7 +599,7 @@ async function interviewCandidate(candidate, channels, voice) {
       if (!await candidateStillPresent()) return { absent: true, disconnected: true };
     }
     if (!candidate.completionSpokenAt) {
-      if (!await speakWithRecovery("Спасибо за ответы. Собеседование завершено. Результаты будут переданы руководству на проверку.")) return { absent: true, disconnected: true };
+      if (!await speakWithRecovery("Спасибо за ответы. Собеседование завершено. Итоги появятся в общем сообщении канала результатов.")) return { absent: true, disconnected: true };
       candidate.completionSpokenAt = new Date().toISOString();
       save();
       await logSystem("Завершающее голосовое сообщение кандидату " + candidate.userId + " воспроизведено и сохранено.");
