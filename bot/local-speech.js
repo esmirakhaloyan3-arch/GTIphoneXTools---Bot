@@ -80,7 +80,7 @@ function getLocalSpeechConfig(env = process.env) {
     whisperCommand: env.WHISPER_CPP_BIN || "whisper-cli",
     whisperModel: env.WHISPER_MODEL_PATH || "/opt/models/ggml-base.bin",
     piperCommand: env.PIPER_BIN || "piper",
-    piperModel: env.PIPER_MODEL_PATH || "/opt/models/ru_RU-irina-medium.onnx",
+    piperModel: env.PIPER_MODEL_PATH || "/opt/models/ru_RU-ruslan-medium.onnx",
     ffmpegCommand: env.FFMPEG_BIN || "ffmpeg",
     threads: Math.max(1, Math.min(8, Number(env.INTERVIEW_STT_THREADS) || 2))
   };
