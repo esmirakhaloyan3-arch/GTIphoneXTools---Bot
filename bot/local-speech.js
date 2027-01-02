@@ -97,6 +97,10 @@ async function assertLocalSpeechReady(config = getLocalSpeechConfig()) {
   return true;
 }
 
+function buildWhisperArgs(wavPath, config = getLocalSpeechConfig()) {
+  return ["-m", config.whisperModel, "-l", "ru", "-t", String(config.threads), "-nt", "-np", wavPath];
+}
+
 async function transcribePcm(pcm, config = getLocalSpeechConfig()) {
   if (!Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 4 !== 0) {
     throw Object.assign(new Error("Decoded voice audio is empty or not 48 kHz stereo PCM16."), { code: "INVALID_AUDIO" });
@@ -106,7 +110,7 @@ async function transcribePcm(pcm, config = getLocalSpeechConfig()) {
   try {
     await fs.writeFile(wavPath, wavFromPcm(pcm));
     const result = await runCommand(config.whisperCommand, [
-      "-m", config.whisperModel, "-l", "ru", "-t", String(config.threads), "-nt", "-np", wavPath
+      ...buildWhisperArgs(wavPath, config)
     ], { timeoutMs: 180000, maxOutputBytes: 1024 * 1024 });
     const transcript = result.stdout.toString("utf8").replace(/\u001b\[[0-9;]*m/g, "").trim();
     if (!transcript) {
@@ -139,4 +143,4 @@ async function synthesizeSpeechPcm(text, config = getLocalSpeechConfig()) {
   }
 }
 
-module.exports = { runCommand, wavFromPcm, getLocalSpeechConfig, assertLocalSpeechReady, transcribePcm, synthesizeSpeechPcm };
+module.exports = { runCommand, wavFromPcm, getLocalSpeechConfig, buildWhisperArgs, assertLocalSpeechReady, transcribePcm, synthesizeSpeechPcm };
