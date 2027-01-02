@@ -31,7 +31,7 @@ const stub = {
   SlashCommandBuilder: Cmd,
   REST: class { setToken() { return this; } async put(_r, { body }) { registered = body.map(c => c.name); } },
   Client: class { constructor() { this.user = { id: "bot-id", tag: "bot#1" }; this.guilds = { cache: new Map() }; this.channels = { fetch: async id => (id === NEWS ? channel : null) }; }
-    once(e, f) { (handlers[e] ||= []).push(f); } on(e, f) { (handlers[e] ||= []).push(f); } async login() { await emit("ready"); } }
+    once(e, f) { (handlers[e] ||= []).push(f); } on(e, f) { (handlers[e] ||= []).push(f); } off(e, f) { handlers[e] = (handlers[e] || []).filter(handler => handler !== f); return this; } async login() { await emit("ready"); } }
 };
 const orig = Module._load;
 Module._load = function (req, ...rest) {
