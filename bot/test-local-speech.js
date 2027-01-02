@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { wavFromPcm, getLocalSpeechConfig } = require("./local-speech");
+const { wavFromPcm, getLocalSpeechConfig, buildWhisperArgs } = require("./local-speech");
 
 const pcm = Buffer.alloc(8);
 const wav = wavFromPcm(pcm, 48000, 2);
@@ -25,6 +25,9 @@ assert.equal(config.piperCommand, "/tools/piper");
 assert.equal(config.piperModel, "/models/test.onnx");
 assert.equal(config.ffmpegCommand, "/tools/ffmpeg");
 assert.equal(config.threads, 4);
+assert.deepEqual(buildWhisperArgs("/tmp/candidate.wav", config), [
+  "-m", "/models/test.bin", "-l", "ru", "-t", "4", "-nt", "-np", "/tmp/candidate.wav"
+]);
 assert.equal(getLocalSpeechConfig({ INTERVIEW_STT_THREADS: "99" }).threads, 8);
 assert.equal(getLocalSpeechConfig({ INTERVIEW_STT_THREADS: "0" }).threads, 2);
 
