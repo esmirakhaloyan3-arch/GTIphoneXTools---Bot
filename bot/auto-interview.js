@@ -676,7 +676,11 @@ async function runCycle(guild, channels, options = {}) {
       }
     }
     stateApi.finishCycle(state);
-    if (options.candidateUserId) delete state.manualRequests[options.candidateUserId];
+    if (options.candidateUserId) {
+      delete state.manualRequests[options.candidateUserId];
+      const schedule = state.scheduledInterviews?.[options.candidateUserId];
+      if (schedule?.status === "in_progress") { schedule.status = ["awaiting_decision", "approved"].includes(state.candidates[options.candidateUserId]?.status) ? "completed" : "missed"; schedule.updatedAt = new Date().toISOString(); }
+    }
     if (!state.settings.enabled) state.cycle.nextAt = null;
     save();
     await logSystem("Цикл завершён. Состояние очереди сохранено.");
@@ -723,7 +727,7 @@ async function tick() {
       }
     }
     for (const [userId, request] of Object.entries(state.manualRequests || {})) {
-      if (request && request.expiresAt <= Date.now()) { delete state.manualRequests[userId]; save(); }
+      if (request && request.expiresAt <= Date.now()) { delete state.manualRequests[userId]; const schedule = state.scheduledInterviews?.[userId]; if (schedule?.status === "accepted") { schedule.status = "expired"; schedule.updatedAt = new Date().toISOString(); } save(); }
     }
     const due = !state.cycle.nextAt || Date.now() >= Date.parse(state.cycle.nextAt);
     if (!due) return;
@@ -944,7 +948,7 @@ async function handleVoiceStateUpdate(oldState, newState) {
       await logSystem("Кандидат " + newState.id + " уже покинул канал ожидания; он не потерян и отмечен отсутствующим.");
       return;
     }
-    await runCycle(guild, channels, { force: true, candidateUserId: newState.id });
+    const acceptedSchedule = state.scheduledInterviews?.[newState.id];\n    if (acceptedSchedule?.status === "accepted") { acceptedSchedule.status = "in_progress"; acceptedSchedule.startedAt = new Date().toISOString(); save(); }\n    await runCycle(guild, channels, { force: true, candidateUserId: newState.id });
   } catch (error) {
     const message = String(error.message || error).slice(0, 700);
     await logSystem("Не удалось начать собеседование кандидата " + newState.id + ": " + message);
