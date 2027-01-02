@@ -40,6 +40,30 @@ jobs:
         run: npm test
       - name: Build local speech Docker image
         run: docker build -f bot/Dockerfile -t xenocore-bot-local-speech bot
+      - name: Smoke-test local speech tools and model files
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=xenocore-bot-local-speech
+          docker run --rm --entrypoint /usr/local/bin/whisper-cli "$image" --help >/dev/null
+          docker run --rm --entrypoint /usr/local/bin/piper "$image" --help >/dev/null
+          docker run --rm --entrypoint /usr/bin/ffmpeg "$image" -version >/dev/null
+          docker run --rm --entrypoint sh "$image" -c '
+            set -eu
+            test -s /opt/models/ggml-base.bin
+            test -s /opt/models/ru_RU-ruslan-medium.onnx
+            test -s /opt/models/ru_RU-ruslan-medium.onnx.json
+            ldd_output=$(ldd /usr/local/bin/whisper-cli 2>&1) || ldd_status=$?
+            printf "%s\\n" "$ldd_output"
+            if printf "%s\\n" "$ldd_output" | grep -q "not found"; then
+              echo "FAILED: whisper-cli has missing shared libraries" >&2
+              exit 1
+            fi
+            if [ "${ldd_status:-0}" -ne 0 ] && ! printf "%s\\n" "$ldd_output" | grep -q "not a dynamic executable"; then
+              echo "FAILED: ldd could not verify whisper-cli dependencies" >&2
+              exit "${ldd_status}"
+            fi
+          '
       - name: Commit generated lockfile
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         run: |
