@@ -30,5 +30,6 @@ assert.deepEqual(buildWhisperArgs("/tmp/candidate.wav", config), [
 ]);
 assert.equal(getLocalSpeechConfig({ INTERVIEW_STT_THREADS: "99" }).threads, 8);
 assert.equal(getLocalSpeechConfig({ INTERVIEW_STT_THREADS: "0" }).threads, 2);
+assert.equal(getLocalSpeechConfig({}).piperModel, "/opt/models/ru_RU-ruslan-medium.onnx");
 
 console.log("Local speech adapter configuration and WAV tests passed.");
