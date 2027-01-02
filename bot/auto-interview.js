@@ -697,7 +697,9 @@ async function runCycle(guild, channels, options = {}) {
 }
 
 async function tick() {
-  if (!clientRef?.isReady?.() || !state.settings.enabled || cycleRunning) return;
+  if (!clientRef?.isReady?.()) return;
+  if (state.settings.enabled) await dispatchDueSchedules();
+  if (!state.settings.enabled || cycleRunning) return;
   try {
     await syncCandidates();
     for (const result of Object.values(state.results).filter(r => r.deliveryPending && r.status === "pending")) await publishResult(result);
@@ -742,6 +744,19 @@ async function tick() {
 
 async function handle(interaction) {
   const id = String(interaction.customId || "");
+  if (id.startsWith("interview:schedule:")) {
+    const [, , action, scheduleId] = id.split(":");
+    const schedule = Object.values(state.scheduledInterviews || {}).find(item => item?.id === scheduleId);
+    if (!schedule) { await interaction.reply({ content: "Приглашение не найдено или уже удалено.", ephemeral: true }); return true; }
+    if (interaction.user.id !== schedule.userId) { await interaction.reply({ content: "Это приглашение предназначено другому кандидату.", ephemeral: true }); return true; }
+    if (schedule.status !== "invited") { await interaction.reply({ content: "Это приглашение уже обработано.", ephemeral: true }); return true; }
+    try {
+      if (action === "now") await acceptScheduledInterview(interaction, schedule);
+      else if (action === "later") await postponeScheduledInterview(interaction, schedule);
+      else await interaction.reply({ content: "Неизвестное действие.", ephemeral: true });
+    } catch (error) { await interaction.reply({ content: "Не удалось обработать приглашение: " + error.message, ephemeral: true }).catch(() => {}); }
+    return true;
+  }
   if (!id.startsWith("interview:")) return false;
   if (id.startsWith("interview:attend:")) {
     const userId = id.split(":")[2];
@@ -936,8 +951,142 @@ async function handleVoiceStateUpdate(oldState, newState) {
   }
 }
 
+
+function parseScheduleSubmission(content) {
+  const text = String(content || "");
+  const read = pattern => {
+    const match = text.match(new RegExp("(?:^|\\n)\\s*" + pattern + "\\s*[:：]\\s*(.+)", "iu"));
+    return match ? match[1].trim() : "";
+  };
+  const nickname = read("Ник(?:нейм)?");
+  const date = read("Дата");
+  const time = read("Время");
+  const timeZone = read("(?:Часовой пояс|Город|Страна)");
+  if (!nickname || !date || !time || !timeZone) return null;
+  if (!/^[\p{L}\p{N}_.-]{2,32}$/u.test(nickname)) throw new TypeError("Никнейм должен содержать 2–32 символа: буквы, цифры, _ . или -.");
+  const utc = moscowTime.localDateTimeToUtc(date, time, timeZone);
+  if (utc.getTime() <= Date.now() + 60000) throw new RangeError("Укажите дату и время минимум на одну минуту позже текущего момента.");
+  return { nickname, date, time, timeZone: moscowTime.validateTimeZone(timeZone), utcAt: utc.toISOString() };
+}
+
+function approvedApplication(userId, guildId) {
+  return recruitment.getApprovedInterviewCandidates().find(row => row.userId === userId && row.guildId === guildId);
+}
+
+async function handleScheduleMessage(message) {
+  if (!state.settings.scheduleTextChannelId || message.channel.id !== state.settings.scheduleTextChannelId) return false;
+  const raw = String(message.content || "").trim();
+  const immediate = /^(?:сейчас|могу сейчас|готов(?:а)?|можно сейчас)[.!\\s]*$/iu.test(raw);
+  const approved = approvedApplication(message.author.id, message.guild.id);
+  if (immediate) {
+    if (!approved) { await message.reply("Сначала дождитесь одобрения заявления на обзвон. После одобрения напишите «сейчас» ещё раз."); return true; }
+    await syncCandidates([message.author.id]);
+    const candidate = state.candidates[message.author.id];
+    if (!candidate || !["queued", "absent"].includes(candidate.status)) { await message.reply("Ваша одобренная заявка найдена, но сейчас вы не можете быть добавлены в очередь. Обратитесь к Создателю."); return true; }
+    state.manualRequests[message.author.id] = { requestedAt: Date.now(), expiresAt: Date.now() + 10 * 60 * 1000 };
+    save();
+    await message.reply("✅ Запрос принят. Подключитесь к голосовому каналу ожидания <#" + state.settings.waitingVoiceChannelId + ">. Собеседование начнётся после вашего подключения и проверки очереди.");
+    return true;
+  }
+  let parsed;
+  try { parsed = parseScheduleSubmission(raw); }
+  catch (error) {
+    await message.reply("❌ " + error.message + "\n\nФормат:\nНик: Nick_Name\nДата: 2027-01-03\nВремя: 18:00\nЧасовой пояс: Europe/Berlin");
+    return true;
+  }
+  if (!parsed) return false;
+  if (!approved) { await message.reply("❌ Расписание можно отправить только после одобрения вашей заявки на обзвон."); return true; }
+  await syncCandidates([message.author.id]);
+  const candidate = state.candidates[message.author.id];
+  if (!candidate || candidate.applicationId !== approved.applicationId || !["queued", "absent"].includes(candidate.status)) {
+    await message.reply("❌ Одобренная заявка не найдена в активной очереди. Попросите Создателя проверить заявку."); return true;
+  }
+  const existing = state.scheduledInterviews[message.author.id];
+  if (existing && ["invited", "accepted", "in_progress"].includes(existing.status)) {
+    await message.reply("У вас уже есть активное приглашение или собеседование. Дождитесь его завершения."); return true;
+  }
+  const schedule = {
+    id: crypto.randomUUID().replace(/-/gu, "").slice(0, 20),
+    userId: message.author.id, guildId: message.guild.id, applicationId: approved.applicationId,
+    nickname: parsed.nickname, localDate: parsed.date, localTime: parsed.time,
+    timeZone: parsed.timeZone, utcAt: parsed.utcAt,
+    postponeCount: existing?.postponeCount || 0, status: "scheduled",
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    sourceChannelId: message.channel.id, sourceMessageId: message.id
+  };
+  state.scheduledInterviews[message.author.id] = schedule;
+  save();
+  await message.react("✅").catch(() => {});
+  await message.reply("✅ Расписание сохранено. Ваше местное время: **" + parsed.date + " " + parsed.time + " (" + parsed.timeZone + ")**. По Москве: **" + moscowTime.toMoscow(parsed.utcAt) + "**. Бот напомнит в назначенный момент.");
+  return true;
+}
+
+async function dispatchDueSchedules() {
+  const now = Date.now();
+  for (const schedule of Object.values(state.scheduledInterviews || {})) {
+    if (!schedule || schedule.status !== "scheduled" || Date.parse(schedule.utcAt) > now) continue;
+    const approved = approvedApplication(schedule.userId, schedule.guildId);
+    if (!approved || approved.applicationId !== schedule.applicationId) {
+      schedule.status = "cancelled"; schedule.updatedAt = new Date().toISOString(); save();
+      await logSystem("Запланированное приглашение отменено: заявка кандидата " + schedule.userId + " больше не одобрена.");
+      continue;
+    }
+    const channel = await clientRef.channels.fetch(schedule.sourceChannelId || state.settings.scheduleTextChannelId).catch(() => null);
+    if (!channel?.isTextBased()) {
+      schedule.lastError = "Schedule text channel unavailable"; schedule.updatedAt = new Date().toISOString(); save();
+      await notifyOwner("⚠️ Не найден канал «Время обзвона» для приглашения кандидата " + schedule.userId + ". Проверьте настройки Auto Interview.");
+      continue;
+    }
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("interview:schedule:now:" + schedule.id).setLabel("Могу сейчас").setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId("interview:schedule:later:" + schedule.id).setLabel("Попозже").setStyle(ButtonStyle.Secondary)
+    );
+    try {
+      const sent = await channel.send({
+        content: "⏰ <@" + schedule.userId + ">, время вашего обзвона! По московскому времени: **" + moscowTime.toMoscow(schedule.utcAt) + "**. Удобно пройти собеседование сейчас?",
+        components: [row], allowedMentions: { parse: [], users: [schedule.userId] }
+      });
+      schedule.status = "invited"; schedule.invitationMessageId = sent.id;
+      schedule.invitedAt = new Date().toISOString(); schedule.updatedAt = new Date().toISOString(); save();
+    } catch (error) {
+      schedule.lastError = String(error.message || error); schedule.updatedAt = new Date().toISOString(); save();
+      await notifyOwner("⚠️ Не удалось отправить приглашение кандидату " + schedule.userId + ": " + schedule.lastError);
+    }
+  }
+}
+
+async function acceptScheduledInterview(interaction, schedule) {
+  const approved = approvedApplication(schedule.userId, schedule.guildId);
+  if (!approved || approved.applicationId !== schedule.applicationId) throw new Error("Одобренная заявка больше не подтверждается.");
+  await syncCandidates([schedule.userId]);
+  const candidate = state.candidates[schedule.userId];
+  if (!candidate || !["queued", "absent"].includes(candidate.status)) throw new Error("Кандидат уже не находится в ожидающей очереди.");
+  if (cycleRunning || state.cycle.status === "running" || state.cycle.status === "failed") throw new Error("Сейчас проводится другое собеседование или цикл остановлен. Повторите позже.");
+  state.manualRequests[schedule.userId] = { requestedAt: Date.now(), expiresAt: Date.now() + 10 * 60 * 1000 };
+  schedule.status = "accepted"; schedule.acceptedAt = new Date().toISOString(); schedule.updatedAt = new Date().toISOString(); save();
+  await interaction.update({ content: "✅ Принято! Подключитесь к голосовому каналу ожидания <#" + state.settings.waitingVoiceChannelId + ">. После подключения бот начнёт существующий процесс обзвона.", components: [] });
+}
+
+async function postponeScheduledInterview(interaction, schedule) {
+  if (schedule.postponeCount >= 1) {
+    const day = new Date(schedule.localDate + "T12:00:00Z");
+    day.setUTCDate(day.getUTCDate() + 1);
+    const nextDate = day.toISOString().slice(0, 10);
+    const utc = moscowTime.localDateTimeToUtc(nextDate, schedule.localTime, schedule.timeZone);
+    schedule.localDate = nextDate; schedule.utcAt = utc.toISOString();
+    schedule.postponeCount = 2; schedule.status = "scheduled"; schedule.updatedAt = new Date().toISOString();
+    save();
+    await interaction.update({ content: "Сегодня обзвон для вас уже не проводится. Перенёс приглашение на завтра: **" + moscowTime.toMoscow(utc) + "**.", components: [] });
+    return;
+  }
+  schedule.postponeCount = 1; schedule.status = "awaiting_reschedule"; schedule.updatedAt = new Date().toISOString(); save();
+  await interaction.update({ content: "Хорошо, перенесём. Отправьте в этом канале новое расписание по вашему местному времени:\nНик: " + schedule.nickname + "\nДата: ГГГГ-ММ-ДД\nВремя: ЧЧ:ММ\nЧасовой пояс: " + schedule.timeZone + "\nПосле повторного приглашения кнопка «Попозже» перенесёт обзвон на завтра.", components: [] });
+}
+
 async function handleMessage(message) {
-  if (!message || message.author?.bot || !message.guild || !message.mentions?.users?.has(clientRef?.user?.id)) return false;
+  if (!message || message.author?.bot || !message.guild) return false;
+  if (await handleScheduleMessage(message)) return true;
+  if (!message.mentions?.users?.has(clientRef?.user?.id)) return false;
   const content = String(message.content || "").toLocaleLowerCase("ru-RU");
   if (!content.includes("обзвон") || !/(сейчас|прямо сейчас|можешь|можно|проведи|срочно|раньше)/u.test(content)) return false;
   if (!state.settings.enabled) {
