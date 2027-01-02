@@ -177,6 +177,7 @@ async function preflight(guild) {
   if (!systemLogPerms?.has("SendMessages") || !systemLogPerms.has("ViewChannel")) throw new Error("В канале системного журнала боту нужны права «Просматривать канал» и «Отправлять сообщения».");
   if (!roles[0].mentionable && !notificationPerms.has("MentionEveryone")) throw new Error("Чтобы тегать роль кандидатов, включите «Упоминать @everyone, @here и все роли» у бота или сделайте роль кандидатов упоминаемой.");
   if (channels[3].permissionsFor(guild.roles.everyone)?.has("ViewChannel")) throw new Error("Канал результатов должен быть закрыт для @everyone, так как содержит ответы кандидатов.");
+  if (channels[3].permissionsFor(roles[0])?.has("ViewChannel")) throw new Error("Роль кандидатов имеет доступ к закрытому каналу результатов. Запретите View Channel для роли кандидатов.");
   const reviewerIds = callbacks.reviewerRoleIds || [];
   const ownerMember = await guild.members.fetch(OWNER_ID).catch(() => null);
   if (!ownerMember || !channels[3].permissionsFor(ownerMember)?.has("ViewChannel")) throw new Error("Создателю нужно выдать доступ к закрытому каналу результатов.");
@@ -828,6 +829,11 @@ async function handle(interaction) {
     if (key === "resultsTextChannelId" && interaction.guild.roles.everyone) {
       if (channel.permissionsFor(interaction.guild.roles.everyone)?.has("ViewChannel")) {
         await interaction.reply({ content: "Канал результатов должен быть закрыт для @everyone: в нём хранятся ответы кандидатов.", ephemeral: true });
+        return true;
+      }
+      const candidateRole = state.settings.candidateRoleId && await interaction.guild.roles.fetch(state.settings.candidateRoleId).catch(() => null);
+      if (candidateRole && channel.permissionsFor(candidateRole)?.has("ViewChannel")) {
+        await interaction.reply({ content: "Роль кандидатов не должна видеть канал результатов. Запретите View Channel.", ephemeral: true });
         return true;
       }
       const ownerMember = await interaction.guild.members.fetch(OWNER_ID).catch(() => null);
