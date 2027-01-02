@@ -69,6 +69,9 @@ assert.ok(channelPage2.components.length <= 5, "second channel page must stay wi
 assert.equal(channelPage1.components.filter(row => row.components.some(component => component.data?.type === 8)).length, 3);
 assert.equal(channelPage2.components.filter(row => row.components.some(component => component.data?.type === 8)).length, 2);
 const channelPage3 = autoInterview.channelPanel(2);
+const channelPage4 = autoInterview.channelPanel(3);
+assert.equal(channelPage4.components.filter(row => row.components.some(component => component.data?.type === 8)).length, 1);
+assert.ok(channelPage4.content.includes("Время обзвона"));
 assert.equal(channelPage3.components.filter(row => row.components.some(component => component.data?.type === 8)).length, 1);
 assert.ok(channelPage1.components.some(row => row.components.some(component => component.data?.custom_id === "interview:channels:next:1")));
 assert.ok(channelPage2.components.some(row => row.components.some(component => component.data?.custom_id === "interview:channels:prev:0")));
@@ -78,12 +81,17 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "xenocore-interview-state-
 try {
   const persisted = s.createInitialState();
   persisted.settings.systemLogTextChannelId = "log";
+  persisted.settings.scheduleTextChannelId = "schedule";
+  persisted.scheduledInterviews.u1 = { id: "sched-1", userId: "u1", timeZone: "Europe/Berlin", localDate: "2027-01-03", localTime: "18:00", utcAt: "2027-01-03T17:00:00.000Z", status: "scheduled" };
   persisted.candidates.u1 = { status: "queued", questionIndex: 1, answers: { "assistant-01": "saved response" } };
   persisted.cycle.status = "failed";
   const file = path.join(tempDir, "auto-interview.json");
   s.writeState(file, persisted);
   const restored = s.readState(file);
   assert.equal(restored.settings.systemLogTextChannelId, "log");
+  assert.equal(restored.settings.scheduleTextChannelId, "schedule");
+  assert.equal(restored.scheduledInterviews.u1.timeZone, "Europe/Berlin");
+  assert.equal(restored.scheduledInterviews.u1.utcAt, "2027-01-03T17:00:00.000Z");
   assert.equal(restored.candidates.u1.answers["assistant-01"], "saved response");
   assert.equal(restored.candidates.u1.questionIndex, 1);
   assert.equal(restored.cycle.status, "failed");
