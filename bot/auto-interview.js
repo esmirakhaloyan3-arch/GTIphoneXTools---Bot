@@ -37,7 +37,9 @@ async function notifyOwner(content) {
 }
 
 async function logSystem(message) {
-  const text = "[Auto Interview] " + String(message || "").slice(0, 1800);
+  const raw = String(message || "");
+  if (/Получен и сохранён ответ \d+\/15|завершено; результат и ответы сохранены|доставлен в текстовый канал результатов|Цикл завершён\. Состояние очереди сохранено/iu.test(raw)) return;
+  const text = "[Auto Interview] " + raw.slice(0, 1800);
   try { console.info(text); } catch (error) {
     try { console.error("Auto Interview console logging failed:", error?.message || error); } catch {}
   }
@@ -363,35 +365,14 @@ function reportEmbeds(result) {
 }
 
 async function publishResult(result) {
-  const channel = await clientRef.channels.fetch(state.settings.resultsTextChannelId).catch(() => null);
-  if (!channel?.isTextBased()) throw new Error("Текстовый канал результатов недоступен.");
-  const report = reportEmbeds(result);
-  let stage = Number(result.deliveryStage || 0);
-  if (stage === 0) {
-    const headerMessage = await channel.send({ embeds: [report.header], allowedMentions: { parse: [] } });
-    result.headerMessageId = headerMessage.id; result.deliveryStage = 1; save(); stage = 1;
-  }
-  const detailIndex = stage - 1;
-  if (detailIndex < report.details.length) {
-    const isLast = detailIndex === report.details.length - 1;
-    const payload = { embeds: [report.details[detailIndex]], allowedMentions: { parse: [] } };
-    if (isLast) payload.components = [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("interview:decision:approved:" + result.id).setLabel("✅ Одобрить").setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId("interview:decision:rejected:" + result.id).setLabel("❌ Отказать").setStyle(ButtonStyle.Danger),
-      new ButtonBuilder().setCustomId("interview:decision:reinterview:" + result.id).setLabel("🔄 Повторное собеседование").setStyle(ButtonStyle.Secondary)
-    )];
-    const message = await channel.send(payload);
-    result.detailMessageIds = result.detailMessageIds || [];
-    result.detailMessageIds.push(message.id);
-    result.deliveryStage = stage + 1;
-    if (isLast) {
-      result.messageId = message.id; result.deliveryPending = false; result.deliveredAt = new Date().toISOString();
-    }
-    save();
-  } else if (result.deliveryPending) {
-    result.deliveryPending = false; result.deliveredAt = new Date().toISOString(); save();
-  }
+  // Individual answer dumps are intentionally kept out of the results channel.
+  // One grouped decision summary is published after the complete call cycle.
+  if (!result.deliveryPending) return;
+  result.deliveryPending = false;
+  result.deliveredAt = new Date().toISOString();
+  save();
 }
+
 async function sendCandidateDm(userId, decision, kind) {
   try {
     const user = await clientRef.users.fetch(userId);
@@ -633,8 +614,22 @@ async function interviewCandidate(candidate, channels, voice) {
     assessment = { kind: candidate.kind, label: track.label, maxPoints: 15, passThreshold: 8.5, total: 0, passedThreshold: false, details: track.questions.map(q => ({ questionId: q.id, question: q.question, answer: "", points: 0, reason, criteria: q.criteria })), assessmentSource: candidate.consentDeclined ? "consent-declined" : "consent-not-confirmed", recommendation: reason + " Требуется решение руководства." };
   } else assessment = questions.evaluateInterview(candidate.kind, candidate.answers || {});
   const resultId = crypto.randomUUID();
-  const result = { id: resultId, userId: candidate.userId, candidateName: member.displayName, guildId: candidate.guildId, kind: candidate.kind, applicationId: candidate.applicationId, assessment, status: "pending", createdAt: new Date().toISOString(), deliveryPending: true };
+  const passed = Boolean(assessment.passedThreshold && candidate.consent);
+  const result = { id: resultId, userId: candidate.userId, candidateName: member.displayName, guildId: candidate.guildId, kind: candidate.kind, applicationId: candidate.applicationId, assessment, status: passed ? "approved" : "rejected", createdAt: new Date().toISOString(), deliveryPending: false };
   state.results[resultId] = result;
+  candidate.resultId = resultId;
+  if (passed) {
+    const roleId = candidate.kind === "assistant" ? state.settings.assistantRoleId : state.settings.mediaRoleId;
+    const role = roleId && await guild.roles.fetch(roleId).catch(() => null);
+    if (role && !role.managed && role.position < (guild.members.me || await guild.members.fetchMe()).roles.highest.position) {
+      await member.roles.add(role.id, "Auto Interview: итоговый балл достиг порога 8,5/15");
+      result.roleAssigned = true;
+    } else {
+      result.roleAssigned = false;
+      result.roleAssignmentError = "Роль отсутствует или находится выше роли бота.";
+      await logSystem("Кандидат " + candidate.userId + " прошёл по баллам, но роль не выдана: " + result.roleAssignmentError);
+    }
+  }
   if (!stateApi.completeCandidate(state, candidate.userId, resultId)) throw new Error("Could not complete candidate state transition.");
   save();
   try {
@@ -645,8 +640,49 @@ async function interviewCandidate(candidate, channels, voice) {
     await logSystem("Результат и ответы кандидата " + candidate.userId + " сохранены, но перемещение в канал результатов не подтверждено: " + String(error.message || error).slice(0, 350));
   }
   await publishResult(result);
-  await logSystem("Результат кандидата " + candidate.userId + " доставлен в текстовый канал результатов.");
   return { completed: true, result };
+}
+
+async function publishCycleSummary(guild, candidateIds, cycleStartedAt) {
+  const ids = new Set(candidateIds || []);
+  const completed = Object.values(state.results || {}).filter(result =>
+    ids.has(result.userId) && Date.parse(result.createdAt || 0) >= cycleStartedAt && result.guildId === guild.id
+  );
+  if (!completed.length) return null;
+  const latest = new Map();
+  for (const result of completed) {
+    const current = latest.get(result.userId);
+    if (!current || Date.parse(result.createdAt) > Date.parse(current.createdAt)) latest.set(result.userId, result);
+  }
+  const assistantPassed = [], mediaPassed = [], failed = [];
+  for (const result of latest.values()) {
+    const nickname = String(result.candidateName || result.userId).replace(/[@\n\r]/gu, "").trim() || result.userId;
+    const passed = result.status === "approved" && result.assessment?.passedThreshold;
+    if (!passed) failed.push(nickname);
+    else if (result.kind === "assistant") assistantPassed.push(nickname);
+    else if (result.kind === "media") mediaPassed.push(nickname);
+    else failed.push(nickname);
+  }
+  const bullets = list => list.length ? list.map(name => "- " + name).join("\n") : "- Нет кандидатов";
+  const content = [
+    "**По результатам обзвона на пост ассистент проходит!**",
+    bullets(assistantPassed),
+    "",
+    "**По результатам обзвона на пост медиа проходит!**",
+    bullets(mediaPassed),
+    "",
+    "________________________",
+    "**Кто не прошёл:**",
+    bullets(failed)
+  ].join("\n");
+  const channel = channelsText = await guild.channels.fetch(state.settings.resultsTextChannelId).catch(() => null);
+  if (!channel?.isTextBased()) throw new Error("Текстовый канал итогов обзвона недоступен.");
+  if (state.cycle.lastSummaryCycleStartedAt === cycleStartedAt && state.cycle.lastSummaryMessageId) return state.cycle.lastSummaryMessageId;
+  const message = await channel.send({ content, allowedMentions: { parse: [] } });
+  state.cycle.lastSummaryCycleStartedAt = cycleStartedAt;
+  state.cycle.lastSummaryMessageId = message.id;
+  save();
+  return message.id;
 }
 
 async function runCycle(guild, channels, options = {}) {
@@ -661,7 +697,7 @@ async function runCycle(guild, channels, options = {}) {
       return;
     }
     save();
-    await logSystem("Цикл обзвона запущен; кандидатов в выбранной очереди: " + started.candidateIds.length + ".");
+    const cycleStartedAt = Date.now();
     // Voice connection is established per candidate, only after the candidate
     // has been moved into the interview channel (see interviewCandidate).
     const absent = [];
@@ -686,6 +722,7 @@ async function runCycle(guild, channels, options = {}) {
         await interviewCandidate(c, channels, voice);
       }
     }
+    await publishCycleSummary(guild, started.candidateIds, cycleStartedAt);
     stateApi.finishCycle(state);
     if (options.candidateUserId) delete state.manualRequests[options.candidateUserId];
     if (!state.settings.enabled) state.cycle.nextAt = null;
@@ -712,7 +749,6 @@ async function tick() {
   if (!clientRef?.isReady?.() || !state.settings.enabled || cycleRunning) return;
   try {
     await syncCandidates();
-    for (const result of Object.values(state.results).filter(r => r.deliveryPending && r.status === "pending")) await publishResult(result);
     if (state.cycle.status === "failed" || state.cycle.status === "running") return;
     const manual = Object.entries(state.manualRequests || {}).find(([, request]) => request && request.expiresAt > Date.now());
     if (manual) {
@@ -890,7 +926,7 @@ async function handle(interaction) {
       if (!outcome.ok) throw new Error(outcome.reason);
       save();
       await interaction.update({ content: "Решение сохранено: **" + (decision === "approved" ? "одобрено" : decision === "rejected" ? "отказ" : "повторное собеседование") + "**.", embeds: interaction.message.embeds, components: [] });
-      await sendCandidateDm(result.userId, decision, result.kind);
+      // Final pass/fail status is published only in the grouped results summary, never by DM.
     } catch (error) { await interaction.reply({ content: "Не удалось применить решение: " + error.message, ephemeral: true }).catch(() => {}); }
     finally { decisionLocks.delete(resultId); }
     return true;
