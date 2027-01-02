@@ -160,7 +160,7 @@ async function preflight(guild) {
   if (missingRoleIndex >= 0) throw new Error("Роль " + [s.candidateRoleId, s.assistantRoleId, s.mediaRoleId][missingRoleIndex] + " удалена, недоступна или управляется интеграцией.");
   if (new Set([s.candidateRoleId, s.assistantRoleId, s.mediaRoleId]).size !== 3) throw new Error("Для кандидата, Assistant и Media нужны три разные роли.");
   const me = guild.members.me || await guild.members.fetchMe();
-  if (!me.permissions.has("MoveMembers") || !me.permissions.has("Connect") || !me.permissions.has("Speak") || !me.permissions.has("ManageRoles")) throw new Error("Боту нужны права «Перемещать участников», «Подключаться», «Говорить» и «Управлять ролями».");
+  if (!me.permissions.has("MoveMembers") || !me.permissions.has("Connect") || !me.permissions.has("Speak") || !me.permissions.has("ManageRoles") || !me.permissions.has("ManageChannels")) throw new Error("Боту нужны права «Перемещать участников», «Подключаться», «Говорить», «Управлять ролями» и «Управлять каналами» для автоматической защиты закрытых каналов.");
   if (roles.some(x => x.position >= me.roles.highest.position)) throw new Error("Роли Auto Interview должны находиться ниже высшей роли бота.");
   for (const channel of channels) if (!channel.permissionsFor(me)?.has("ViewChannel")) throw new Error("В канале «" + channel.name + "» у бота отсутствует право View Channel.");
   for (const voiceChannel of channels.slice(0, 3)) {
@@ -175,6 +175,15 @@ async function preflight(guild) {
   if (!notificationPerms?.has("SendMessages") || !notificationPerms.has("ViewChannel")) throw new Error("В канале уведомлений боту нужны права «Просматривать канал» и «Отправлять сообщения».");
   const systemLogPerms = channels[5].permissionsFor(me);
   if (!systemLogPerms?.has("SendMessages") || !systemLogPerms.has("ViewChannel")) throw new Error("В канале системного журнала боту нужны права «Просматривать канал» и «Отправлять сообщения».");
+  // Enforce private access at runtime: candidate-role members must never see
+  // interview reports or internal system logs. Explicit role denies override
+  // inherited ViewChannel grants from other non-administrator roles.
+  for (const protectedChannel of [channels[3], channels[5]]) {
+    await protectedChannel.permissionOverwrites.edit(roles[0], {
+      ViewChannel: false,
+      ReadMessageHistory: false
+    }, { reason: "Auto Interview: keep candidate role out of private reports and system logs" });
+  }
   if (!roles[0].mentionable && !notificationPerms.has("MentionEveryone")) throw new Error("Чтобы тегать роль кандидатов, включите «Упоминать @everyone, @here и все роли» у бота или сделайте роль кандидатов упоминаемой.");
   if (channels[3].permissionsFor(guild.roles.everyone)?.has("ViewChannel")) throw new Error("Канал результатов должен быть закрыт для @everyone, так как содержит ответы кандидатов.");
   if (channels[3].permissionsFor(roles[0])?.has("ViewChannel")) throw new Error("Роль кандидатов имеет доступ к закрытому каналу результатов. Запретите View Channel для роли кандидатов.");
