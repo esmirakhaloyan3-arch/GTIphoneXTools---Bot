@@ -9,7 +9,7 @@ RUN git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp.
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     WHISPER_CPP_BIN=/usr/local/bin/whisper-cli \
-    WHISPER_MODEL_PATH=/opt/models/ggml-base.bin \
+    WHISPER_MODEL_PATH=/opt/models/ggml-small-q5_1.bin \
     PIPER_BIN=/usr/local/bin/piper \
     PIPER_MODEL_PATH=/opt/models/ru_RU-ruslan-medium.onnx \
     FFMPEG_BIN=/usr/bin/ffmpeg \
@@ -20,9 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=whisper-build /src/whisper.cpp/build/bin/whisper-cli /usr/local/bin/whisper-cli
 RUN pip3 install --break-system-packages --no-cache-dir "piper-tts==1.9.3"
 RUN mkdir -p /opt/models \
- && curl -fL --retry 4 --retry-delay 2 -o /opt/models/ggml-base.bin \
-      https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin \
- && echo "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe  /opt/models/ggml-base.bin" | sha256sum -c - \
+ && curl -fL --retry 4 --retry-delay 2 -o /opt/models/ggml-small-q5_1.bin \
+      https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin \
+ && echo "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb  /opt/models/ggml-small-q5_1.bin" | sha256sum -c - \
  && curl -fL --retry 4 --retry-delay 2 -o /opt/models/ru_RU-ruslan-medium.onnx \
       https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/ruslan/medium/ru_RU-ruslan-medium.onnx \
  && echo "6dc14778060ebe7ffb56e7270fb05e53  /opt/models/ru_RU-ruslan-medium.onnx" | md5sum -c - \
