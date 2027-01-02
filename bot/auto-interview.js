@@ -1005,7 +1005,10 @@ async function handleScheduleMessage(message) {
     return true;
   }
   if (!parsed) {
-    if (/^(?:ник(?:нейм)?|дата|время|часовой\\s+пояс|город|страна)\\s*[:：]/imu.test(raw)) { await message.reply("Не хватает обязательных полей. Укажите ник, дату, время и часовой пояс. Пример:\\nНик: Nick_Name\\nДата: 2027-01-03\\nВремя: 18:00\\nЧасовой пояс: Hannover, Germany"); return true; }
+    if (/^(?:ник(?:нейм)?|дата|время|часовой\s+пояс|город|страна)\s*[:：]/imu.test(raw)) {
+      await message.reply("Не хватает обязательных полей. Укажите ник, дату, время и часовой пояс. Пример:\nНик: Nick_Name\nДата: 2027-01-03\nВремя: 18:00\nЧасовой пояс: Hannover, Germany");
+      return true;
+    }
     return false;
   }
   if (!state.settings.enabled) { await message.reply("Расписание принято не будет, пока Создатель не включит Auto Interview."); return true; }
